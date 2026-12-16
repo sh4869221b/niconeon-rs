@@ -2,6 +2,7 @@
 //! on an ordinary GPU and the Windows software adapter (WARP).
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
+use std::collections::{HashMap, HashSet};
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, RECT},
     Graphics::{
@@ -60,6 +61,12 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     Ok(device.ok_or(E_FAIL)?)
 }
 
+struct CaptionLayout {
+    height: f32,
+    layout: IDWriteTextLayout,
+    width: f32,
+}
+
 pub struct Display {
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -68,6 +75,7 @@ pub struct Display {
     size: (u32, u32),
     spare_buffer: bool,
     frame: Option<ID2D1Bitmap1>,
+    repeated: HashMap<String, Option<CaptionLayout>>,
     timeline: Timeline<IDWriteTextLayout>,
 }
 
@@ -116,6 +124,7 @@ impl Display {
                 size: (0, 0),
                 spare_buffer: desc.BufferCount > 2,
                 frame: None,
+                repeated: HashMap::new(),
                 timeline: Timeline::new(Vec::new()),
             })
         }
@@ -177,6 +186,20 @@ impl Display {
     }
 
     pub fn set_comments(&mut self, rows: Vec<Comment>) {
+        // Retain layouts only for text that occurs again in this movie.
+        // Bound the sample, including for long movies with all unique text.
+        // A miss always follows the same full layout path.
+        const SAMPLE: usize = 256;
+        self.repeated.clear();
+        let mut seen = HashSet::with_capacity(rows.len().min(SAMPLE));
+        for row in rows.iter().take(SAMPLE) {
+            if !seen.insert(row.text.as_str()) && !self.repeated.contains_key(&row.text) {
+                self.repeated.insert(row.text.clone(), None);
+                if self.repeated.len() == 64 {
+                    break;
+                }
+            }
+        }
         self.timeline = Timeline::new(rows);
     }
 
@@ -370,6 +393,12 @@ impl Display {
         let style = self.format(step * 0.68, true)?;
         let writer = &self.writer;
         self.timeline.advance(now, width, height, |text| unsafe {
+            let slot = self.repeated.get_mut(text);
+            if let Some(Some(hit)) = slot.as_deref()
+                && hit.height == step
+            {
+                return Some((hit.layout.clone(), hit.width));
+            }
             let layout = writer
                 .CreateTextLayout(
                     &text.encode_utf16().collect::<Vec<_>>(),
@@ -380,6 +409,13 @@ impl Display {
                 .ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
+            if let Some(slot) = slot {
+                *slot = Some(CaptionLayout {
+                    height: step,
+                    layout: layout.clone(),
+                    width: metrics.width,
+                });
+            }
             Some((layout, metrics.width))
         });
         unsafe {
