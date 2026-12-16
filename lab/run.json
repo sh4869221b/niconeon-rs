@@ -1,10 +1,10 @@
 {
   "variants": {
-    "bar": "121079867ac4ead7f18069e6bb1689ab6a946535",
+    "baseline": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b",
     "early": "f894035152c852b16384fb186d9f276f63442527",
     "recent": "85773688a8f5cd340816b891836982e22dcd59fb"
   },
-  "repeats": 6,
+  "repeats": 1,
   "scenes": [
     "shifts_540",
     "shifts_1080"
@@ -18,7 +18,11 @@
     "shifts_540": "960x590",
     "shifts_1080": "1920x1130"
   },
-  "balanced_order": true,
-  "overlay_only": true,
-  "fixed_only": true
+  "dpi": {},
+  "fixed_only": true,
+  "labels": true,
+  "edges": true,
+  "every": true,
+  "pattern": true,
+  "startup": true
 }
