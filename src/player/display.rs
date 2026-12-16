@@ -10,7 +10,7 @@ use windows::Win32::{
         Direct3D11::*,
         DirectWrite::*,
         Dxgi::{Common::*, *},
-        Imaging::IWICBitmap,
+        Imaging::{GUID_WICPixelFormat32bppPBGRA, IWICBitmap, IWICBitmapSource},
     },
     UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::GetClientRect},
 };
@@ -60,6 +60,88 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     Ok(device.ok_or(E_FAIL)?)
 }
 
+// The media engine still decodes to WIC. Stream its rows into a texture on
+// the swap chain's own device, retaining the last frame for paused redraws.
+struct FrameUpload {
+    texture: ID3D11Texture2D,
+    context: ID3D11DeviceContext,
+    width: u32,
+    height: u32,
+}
+
+impl FrameUpload {
+    fn new(display: &Display, source: &IWICBitmap) -> Result<(Self, ID2D1Bitmap1)> {
+        unsafe {
+            let device: ID3D11Device = display.chain.GetDevice()?;
+            let (mut width, mut height) = (0, 0);
+            source.GetSize(&mut width, &mut height)?;
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: width,
+                Height: height,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_DYNAMIC,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+                CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0 as u32,
+                MiscFlags: 0,
+            };
+            let mut texture = None;
+            device.CreateTexture2D(&desc, None, Some(&mut texture))?;
+            let texture = texture.ok_or(E_FAIL)?;
+            let surface: IDXGISurface = texture.cast()?;
+            let bitmap = display
+                .context
+                .CreateBitmapFromDxgiSurface(&surface, None)?;
+            let context = device.GetImmediateContext()?;
+            Ok((
+                Self {
+                    texture,
+                    context,
+                    width,
+                    height,
+                },
+                bitmap,
+            ))
+        }
+    }
+
+    fn copy(&self, source: &IWICBitmapSource) -> Result<()> {
+        unsafe {
+            let (mut width, mut height) = (0, 0);
+            source.GetSize(&mut width, &mut height)?;
+            if (width, height) != (self.width, self.height)
+                || source.GetPixelFormat()? != GUID_WICPixelFormat32bppPBGRA
+            {
+                return Err(E_FAIL.into());
+            }
+            let mut dst = D3D11_MAPPED_SUBRESOURCE::default();
+            self.context
+                .Map(&self.texture, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut dst))?;
+            // The mapped rows are write-only. Pass the pointer directly to WIC
+            // without forming a Rust slice over uninitialized texture memory.
+            let status = match dst.RowPitch.checked_mul(height) {
+                Some(bytes) if !dst.pData.is_null() && width <= dst.RowPitch / 4 => {
+                    (source.vtable().CopyPixels)(
+                        source.as_raw(),
+                        std::ptr::null(),
+                        dst.RowPitch,
+                        bytes,
+                        dst.pData.cast(),
+                    )
+                }
+                _ => E_FAIL,
+            };
+            self.context.Unmap(&self.texture, 0);
+            status.ok()
+        }
+    }
+}
+
 pub struct Display {
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -67,6 +149,7 @@ pub struct Display {
     brush: ID2D1SolidColorBrush,
     size: (u32, u32),
     frame: Option<ID2D1Bitmap1>,
+    upload: Option<FrameUpload>,
     timeline: Timeline<IDWriteTextLayout>,
 }
 
@@ -105,6 +188,7 @@ impl Display {
                 brush,
                 size: (0, 0),
                 frame: None,
+                upload: None,
                 timeline: Timeline::new(Vec::new()),
             })
         }
@@ -147,6 +231,7 @@ impl Display {
 
     pub fn clear_movie(&mut self) {
         self.frame = None;
+        self.upload = None;
         self.set_comments(Vec::new());
     }
 
@@ -155,6 +240,20 @@ impl Display {
     }
 
     pub fn update_frame(&mut self, source: &IWICBitmap) -> Result<()> {
+        if self.frame.is_none()
+            && let Ok((upload, frame)) = FrameUpload::new(self, source)
+        {
+            self.upload = Some(upload);
+            self.frame = Some(frame);
+        }
+        if let Some(upload) = &self.upload
+            && upload.copy(source).is_ok()
+        {
+            return Ok(());
+        }
+        // If the driver cannot stream this texture, keep using the original
+        // WIC path until the next movie. Never present a partial update.
+        self.upload = None;
         self.frame = Some(unsafe { self.context.CreateBitmapFromWicBitmap(source, None)? });
         Ok(())
     }
