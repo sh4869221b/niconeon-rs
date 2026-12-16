@@ -59,12 +59,6 @@ def inject(root):
                 t.render = elapsed;
                 t.present = present.elapsed().as_nanos() as u64;
             });"""))
-    patch("src/player.rs",
-        ("        let mut msg = MSG::default();", """        if !smoke::late_tick(self.window, self.caption_timer.as_ref().is_some_and(|v|v.0)) {
-        let mut msg = MSG::default();"""),
-        ("        let render = std::time::Instant::now();","""        }
-        smoke::mark_start();
-        let render = std::time::Instant::now();"""))
     control = "control" if "fn control(" in (root / "src/player/display.rs").read_text(encoding="utf-8") else "label"
     patch("src/player/display.rs",
           ("    frame: Option<ID2D1Bitmap1>,", "    pub(super) frame: Option<ID2D1Bitmap1>,"),

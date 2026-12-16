@@ -1,39 +1,31 @@
 {
   "variants": {
-    "current": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "bound24": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "bound27": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
+    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "bar": "e51f19e66cde8c0e47c4972c00f393e637d3f8a4"
   },
-  "repeats": 3,
+  "repeats": 4,
   "scenes": [
-    "normal_540",
-    "dense_1080",
-    "normal_1080"
+    "normal",
+    "burst",
+    "dense",
+    "none"
   ],
   "rates": [
-    1
+    1,
+    2
   ],
   "proof": true,
-  "views": {
-    "normal_540": "960x590",
-    "dense_1080": "1920x1130",
-    "normal_1080": "1920x1130"
-  },
-  "verify_live": true,
   "balanced_order": true,
   "posted": [
-    "current",
-    "bound24",
-    "bound27"
+    "joint",
+    "bar"
   ],
   "scoped": [
-    "current",
-    "bound24",
-    "bound27"
+    "joint",
+    "bar"
   ],
-  "late_ticks": {
-    "current": 0,
-    "bound24": 24,
-    "bound27": 27
-  }
+  "verify_live": true,
+  "cycle": [
+    "normal"
+  ]
 }

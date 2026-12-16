@@ -113,46 +113,6 @@ fn cycle_counts() -> Result<(u64, u64)> {
     Ok((all, ui))
 }
 
-thread_local! {
-    static LAST_STEP: Cell<Option<Instant>> = const { Cell::new(None) };
-    static CAP_COUNT: Cell<u64> = const { Cell::new(0) };
-}
-
-pub(super) fn mark_start() {
-    LAST_STEP.set(Some(Instant::now()));
-}
-
-pub(super) fn late_tick(window: HWND, active: bool) -> bool {
-    static MAX_MS: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    let ms = *MAX_MS.get_or_init(|| {
-        std::env::var("LAB_LATE_MS")
-            .map(|v| v.parse::<u64>().unwrap())
-            .unwrap_or(0)
-    });
-    if ms == 0 || !active {
-        return false;
-    }
-    assert!((17..=32).contains(&ms));
-    let Some(start) = LAST_STEP.get() else {
-        return false;
-    };
-    let remaining = Duration::from_millis(ms).saturating_sub(start.elapsed());
-    let wait = remaining.as_nanos().div_ceil(1_000_000) as u32;
-    unsafe {
-        if MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_TIMEOUT
-        {
-            return false;
-        }
-        let mut msg = MSG::default();
-        if PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE).as_bool() {
-            return false;
-        }
-        assert_eq!(SetTimer(Some(window), 1, 16, None), 1);
-        CAP_COUNT.set(CAP_COUNT.get() + 1);
-        true
-    }
-}
-
 fn cpu() -> Result<u64> {
     let mut times = [FILETIME::default(); 4];
     unsafe {
@@ -359,7 +319,6 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     let check_timer = std::env::var_os("LAB_SCOPED").is_some();
     let posted = std::env::var_os("LAB_POSTED").is_some();
     REQUEST_DELAY.set(None);
-    CAP_COUNT.set(0);
     let initial_cpu = cpu()?;
     let initial_cycles = cycle_counts()?;
     let start = Instant::now();
@@ -467,7 +426,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         trace,
         frames,
         meta: json!({
-            "late_ticks":CAP_COUNT.get(),"process_cycles":process_cycles,"ui_cycles":ui_cycles,"set_comments_ns":SUBMIT_NS.take(),"footprints":footprints,"length_ms":length_ms,"dispatch_ns":REQUEST_DELAY.take().unwrap(),"posted":posted,
+            "process_cycles":process_cycles,"ui_cycles":ui_cycles,"set_comments_ns":SUBMIT_NS.take(),"footprints":footprints,"length_ms":length_ms,"dispatch_ns":REQUEST_DELAY.take().unwrap(),"posted":posted,
             "paced":paced,"replay":replay, "wall_ns":wall_ns, "cpu_ns":cpu_ns, "rate":observed_rate,
             "ws":ws, "peak_ws":peak,
         }),
@@ -912,14 +871,7 @@ fn profile_synthetic() -> Result<()> {
     if let Ok(ms) = std::env::var("LAB_TIMER_MS") {
         let ms: u32 = ms.parse().unwrap();
         assert!((10..=16).contains(&ms));
-        let timer = unsafe {
-            if std::env::var_os("LAB_NO_COALESCE").is_some() {
-                SetCoalescableTimer(Some(p.window), 1, ms, None, TIMERV_NO_COALESCING)
-            } else {
-                SetTimer(Some(p.window), 1, ms, None)
-            }
-        };
-        assert_eq!(timer, 1);
+        assert_ne!(unsafe { SetTimer(Some(p.window), 1, ms, None) }, 0);
     }
     let init_ns = start.elapsed().as_nanos() as u64;
     let requested: Option<(i32, i32)> = std::env::var("LAB_VIEW")

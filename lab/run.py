@@ -146,8 +146,6 @@ def run(temp):
                         env["LAB_TRANSFER_CLOCK"]=str(schedules)
                         if tag==tags[0]:
                             env["LAB_SAVE_CLOCK"]="1"
-                    if "late_ticks" in config:
-                        env["LAB_LATE_MS"]=str(config["late_ticks"][tag])
                     if tag in config.get("posted",[]):
                         env["LAB_POSTED"]="1"
                     if tag in config.get("switches",{}):
@@ -157,8 +155,6 @@ def run(temp):
                             env["LAB_RESUMES"]="1"
                     if "timer_probe_ms" in config:
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
-                        if tag in config.get("uncoalesced",[]):
-                            env["LAB_NO_COALESCE"]="1"
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
                     if tag in config.get("scoped", []):
