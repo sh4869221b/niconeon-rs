@@ -6,12 +6,12 @@
   },
   "repeats": 1,
   "scenes": [
-    "normal",
     "dense",
+    "mixed",
+    "normal",
     "burst",
     "unique",
     "repeat",
-    "mixed",
     "simultaneous"
   ],
   "rates": [
