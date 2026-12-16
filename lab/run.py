@@ -109,7 +109,14 @@ def run(temp):
         for scene in config["scenes"]:
             for rate in config["rates"]:
                 tags = list(progs)
-                if rep % 2 == 0:
+                if config.get("balanced_order",False):
+                    # Latin rotations and their reversals give every variant
+                    # the same number of early, middle and late starts.
+                    k=(rep-1)%len(tags)
+                    tags=tags[k:]+tags[:k]
+                    if ((rep-1)//len(tags))%2:
+                        tags.reverse()
+                elif rep % 2 == 0:
                     tags.reverse()
                 for tag in tags:
                     label = f"{tag}-{scene}-{rate}-{rep}"
