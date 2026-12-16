@@ -96,19 +96,12 @@ def stats(path):
 def run(temp):
     config = json.loads((HERE / "run.json").read_text())
     variants = config["variants"]
-    global CLIP
-    sources={"clock1080":(8000,30,"399e028cce19abf2771f128a08ea864711a8f798efa1a981c96b9dc98b042195"),
-             "clock32":(32000,30,"0cfbb125c47df3cd72dba4bea23e296273b941724ce4c353033d334b8aa735b3"),
-             "clock60":(8000,60,"7ed7dab91752b65daa16010e02b558598926c0f2a9bbc90be894dc10ad6e75b6")}
-    source=config.get("clip","clock1080")
-    duration,fps,digest=sources[source]
-    CLIP=HERE/(source+".mp4")
-    if sha(CLIP) != digest:
+    if sha(CLIP) != "399e028cce19abf2771f128a08ea864711a8f798efa1a981c96b9dc98b042195":
         raise ValueError("wrong synthetic clip")
     OUT.mkdir(exist_ok=False)
     host = {"config":config, "run":os.getenv("GITHUB_RUN_ID"), "image":os.getenv("ImageVersion"),
             "os":platform.platform(), "cpu":platform.processor(), "logical":os.cpu_count(),
-            "rustc":process("rustc", "-Vv", capture=True), "clip":sha(CLIP),"duration_ms":duration,"fps":fps,
+            "rustc":process("rustc", "-Vv", capture=True), "clip":sha(CLIP),
             "lab":process("git","rev-parse","HEAD",capture=True)}
     save(OUT / "config.json", host)
     print(json.dumps(host))
@@ -132,29 +125,17 @@ def run(temp):
                         tags.reverse()
                 elif rep % 2 == 0:
                     tags.reverse()
-                if config.get("cross_clock"):
-                    assert config["verify_live"] and not config.get("switches") and not config.get("fixed_only")
-                    schedules=temp/f"clock-{scene}-{rate}-{rep}"
-                    schedules.mkdir()
                 for tag in tags:
                     label = f"{tag}-{scene}-{rate}-{rep}"
                     folder = OUT / label
                     folder.mkdir()
                     env = dict(os.environ, LAB_DIR=str(folder), LAB_CLIP=str(CLIP),
-                               LAB_RATE=str(rate), LAB_SCENE=scene,LAB_LENGTH_MS=str(duration))
-                    if config.get("cross_clock"):
-                        env["LAB_TRANSFER_CLOCK"]=str(schedules)
-                        if tag==tags[0]:
-                            env["LAB_SAVE_CLOCK"]="1"
-                    if tag in config.get("posted",[]):
-                        env["LAB_POSTED"]="1"
-                    if tag in config.get("switches",{}):
-                        assert rate==1 and not config.get("fixed_only") and not config.get("cycle")
-                        env["LAB_SWITCHES"]=str(config["switches"][tag])
-                        if config.get("resumes"):
-                            env["LAB_RESUMES"]="1"
+                               LAB_RATE=str(rate), LAB_SCENE=scene)
                     if "timer_probe_ms" in config:
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
+                    if config.get("overlay_only", False):
+                        assert config.get("fixed_only") and not config.get("upload") and not config.get("labels")
+                        env["LAB_OVERLAY_ONLY"]="1"
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
                     if tag in config.get("scoped", []):
@@ -185,7 +166,7 @@ def run(temp):
                         env["LAB_PROOF"] = "1"
                     print("START", label)
                     process(progs[tag], "player::smoke::profile_synthetic", "--exact",
-                            "--ignored", "--nocapture", "--test-threads=1", env=env, timeout=210)
+                            "--ignored", "--nocapture", "--test-threads=1", env=env, timeout=120)
                     if "LAB_PATTERN" in env and not "LAB_FIXED_ONLY" in env:
                         source = json.loads((folder/"source.json").read_text())
                         print("UPLOAD",label,source)
@@ -203,37 +184,18 @@ def run(temp):
                         passed=json.loads((folder/"verified.json").read_text())
                         for attempt,meta in passed.items():
                             print("VERIFIED",label,attempt,meta["frames"],meta["lines"],meta["distinct"])
-                    if config.get("cross_clock"):
-                        source=OUT/f"{tags[0]}-{scene}-{rate}-{rep}"
-                        expected=json.loads((source/"retimed.json").read_text())
-                        supplied=json.loads((source/"verified.json").read_text())
-                        actual=json.loads((folder/"retimed.json").read_text())
-                        assert actual==expected
-                        digests={}
-                        for attempt,item in actual.items():
-                            with (source/(attempt+".csv")).open() as stream:
-                                ready=sum(int(x["ready"]) for x in csv.DictReader(stream))
-                            assert item["frames"]==ready
-                            assert item["ids"]==supplied[attempt]["ids"] and item["lines"]==supplied[attempt]["lines"]
-                            digests[attempt]=sha(schedules/(attempt+".json"))
-                        save(folder/"clock.json",{"source":tags[0],"digest":digests})
-                        print("CROSS",label,tags[0],[(d["frames"],d["lines"]) for d in actual.values()])
-                    if "LAB_SWITCHES" in env:
-                        audit=json.loads((folder/"switches.json").read_text())
-                        assert len(audit["events"])==31
-                        if config.get("resumes"):
-                            cases=json.loads((folder/"resumes.json").read_text())
-                            assert len(cases)==32 and all(t["pts"]>t["from"] and t["fresh_ns"]>=t["first_ns"] for t in cases)
-                        print("SWITCH",label,audit["buffers"],audit["geometry"]["frames"])
                     summary = {}
                     for path in sorted(folder.glob("*.csv")):
                         summary[path.stem] = stats(path)
+                        if "LAB_OVERLAY_ONLY" in env:
+                            assert all(summary[path.stem][k] is None for k in ("present","controls","transfer","upload"))
                         print("TIMES", label, path.stem, json.dumps(summary[path.stem], separators=(",",":")))
                     if not config.get("fixed_only", False) and not all(x in summary for x in ("first", "replay")):
                         raise RuntimeError("missing playback data")
                     save(folder / "stats.json", summary)
                     if "LAB_PROOF" in env:
                         extra = json.loads((folder / "post.json").read_text())
+                        assert extra["overlay_only"]==bool(config.get("overlay_only"))
                         print("PATH", label, extra)
                         if tag in config.get("recorded", []) and scene != "none" and not extra["recorded"]:
                             raise RuntimeError("no commands recorded")
