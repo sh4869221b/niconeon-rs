@@ -2,6 +2,7 @@
 //! on an ordinary GPU and the Windows software adapter (WARP).
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
+use std::collections::HashMap;
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, RECT},
     Graphics::{
@@ -69,6 +70,14 @@ struct Control {
     layout: IDWriteTextLayout,
 }
 
+// The draw origin and clip change each frame, but shaping depends only on the
+// exact text and row height. Never modify a layout after measuring its width.
+struct CaptionLayouts {
+    step: f32,
+    style: IDWriteTextFormat,
+    by_text: HashMap<String, (IDWriteTextLayout, f32)>,
+}
+
 pub struct Display {
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -78,6 +87,7 @@ pub struct Display {
     spare_buffer: bool,
     frame: Option<ID2D1Bitmap1>,
     controls: [Option<Control>; 3],
+    layouts: Option<CaptionLayouts>,
     timeline: Timeline<IDWriteTextLayout>,
 }
 
@@ -127,6 +137,7 @@ impl Display {
                 spare_buffer: desc.BufferCount > 2,
                 frame: None,
                 controls: [None, None, None],
+                layouts: None,
                 timeline: Timeline::new(Vec::new()),
             })
         }
@@ -189,12 +200,22 @@ impl Display {
     }
 
     pub fn set_comments(&mut self, rows: Vec<Comment>) {
+        self.layouts = None;
         self.timeline = Timeline::new(rows);
     }
 
     pub fn update_frame(&mut self, source: &IWICBitmap) -> Result<()> {
         self.frame = Some(unsafe { self.context.CreateBitmapFromWicBitmap(source, None)? });
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_caption(&self, text: &str) -> Option<IDWriteTextLayout> {
+        self.layouts
+            .as_ref()?
+            .by_text
+            .get(text)
+            .map(|(layout, _)| layout.clone())
     }
 
     fn ink(&self, rgb: u32) -> &ID2D1SolidColorBrush {
@@ -451,19 +472,36 @@ impl Display {
         let width = area.right - area.left;
         let height = area.bottom - area.top;
         let step = Timeline::<IDWriteTextLayout>::row_height(height);
-        let style = self.format(step * 0.68, true)?;
+        if self.layouts.as_ref().is_none_or(|cache| cache.step != step) {
+            self.layouts = Some(CaptionLayouts {
+                step,
+                style: self.format(step * 0.68, true)?,
+                by_text: HashMap::new(),
+            });
+        }
+        let cache = self.layouts.as_mut().ok_or(E_FAIL)?;
         let writer = &self.writer;
         self.timeline.advance(now, width, height, |text| unsafe {
+            if let Some(hit) = cache.by_text.get(text) {
+                return Some(hit.clone());
+            }
             let layout = writer
                 .CreateTextLayout(
                     &text.encode_utf16().collect::<Vec<_>>(),
-                    &style,
+                    &cache.style,
                     65536.0,
                     step,
                 )
                 .ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
+            // Bound both retained memory and insertions on all-unique streams.
+            // Cache misses still use the original DirectWrite measurement.
+            if cache.by_text.len() < 32 {
+                cache
+                    .by_text
+                    .insert(text.to_owned(), (layout.clone(), metrics.width));
+            }
             Some((layout, metrics.width))
         });
         unsafe {
