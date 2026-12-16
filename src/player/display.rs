@@ -64,7 +64,13 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
 // Keep the original layout for devices that cannot record or close a list.
 struct Caption {
     text: IDWriteTextLayout,
-    drawing: OnceCell<Option<[ID2D1CommandList; 2]>>,
+    drawing: OnceCell<Option<Layers>>,
+}
+
+struct Layers {
+    side: ID2D1CommandList,
+    center: ID2D1CommandList,
+    y: f32,
 }
 
 pub struct Display {
@@ -355,18 +361,24 @@ impl Display {
         )
     }
 
-    fn record_ink(&self, layout: &IDWriteTextLayout, rgb: u32) -> Result<ID2D1CommandList> {
+    fn record_ink(
+        &self,
+        layout: &IDWriteTextLayout,
+        parts: &[(f32, u32)],
+    ) -> Result<ID2D1CommandList> {
         unsafe {
             let recorder = self.recorder.as_ref().ok_or(E_FAIL)?;
             let commands = recorder.CreateCommandList()?;
             recorder.SetTarget(&commands);
             recorder.BeginDraw();
-            recorder.DrawTextLayout(
-                Vector2 { x: 0.0, y: 0.0 },
-                layout,
-                self.ink(rgb),
-                D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-            );
+            for &(y, rgb) in parts {
+                recorder.DrawTextLayout(
+                    Vector2 { x: 0.0, y },
+                    layout,
+                    self.ink(rgb),
+                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                );
+            }
             let result = recorder.EndDraw(None, None);
             recorder.SetTarget(None);
             result?;
@@ -407,44 +419,58 @@ impl Display {
                 let x = area.left + line.left(now, width);
                 let y = area.top + step * line.lane as f32;
                 let radius = (step * 0.04).max(1.0);
-                // Round each final stroke origin exactly as on the direct path.
-                // Baking the fractional radius into a translated command list
-                // can move a glyph by one rasterization step.
                 let caption = &line.layout;
-                let layers = caption.drawing.get_or_init(|| {
-                    Some([
-                        self.record_ink(&caption.text, 0x000000).ok()?,
-                        self.record_ink(&caption.text, 0xffffff).ok()?,
-                    ])
-                });
-                let draw = |point: Vector2, layer: usize| {
-                    if let Some(cached) = layers {
+                // The moving origin must be rounded before text layout for
+                // each horizontal offset, including at fractional font sizes.
+                let layers = caption
+                    .drawing
+                    .get_or_init(|| {
+                        Some(Layers {
+                            side: self.record_ink(&caption.text, &[(y, 0)]).ok()?,
+                            center: self
+                                .record_ink(
+                                    &caption.text,
+                                    &[(y - radius, 0), (y + radius, 0), (y, 0xffffff)],
+                                )
+                                .ok()?,
+                            y,
+                        })
+                    })
+                    .as_ref()
+                    .filter(|saved| saved.y == y);
+                if let Some(cached) = layers {
+                    for (commands, left) in [
+                        (&cached.side, x - radius),
+                        (&cached.side, x + radius),
+                        (&cached.center, x),
+                    ] {
                         self.context.DrawImage(
-                            &cached[layer],
-                            Some(&point),
+                            commands,
+                            Some(&Vector2 { x: left, y: 0.0 }),
                             None,
                             D2D1_INTERPOLATION_MODE_LINEAR,
                             D2D1_COMPOSITE_MODE_SOURCE_OVER,
                         );
-                    } else {
+                    }
+                } else {
+                    for (dx, dy, rgb) in [
+                        (-radius, 0.0, 0),
+                        (radius, 0.0, 0),
+                        (0.0, -radius, 0),
+                        (0.0, radius, 0),
+                        (0.0, 0.0, 0xffffff),
+                    ] {
                         self.context.DrawTextLayout(
-                            point,
+                            Vector2 {
+                                x: x + dx,
+                                y: y + dy,
+                            },
                             &caption.text,
-                            self.ink([0x000000, 0xffffff][layer]),
+                            self.ink(rgb),
                             D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                         );
                     }
-                };
-                for (dx, dy) in [(-radius, 0.0), (radius, 0.0), (0.0, -radius), (0.0, radius)] {
-                    draw(
-                        Vector2 {
-                            x: x + dx,
-                            y: y + dy,
-                        },
-                        0,
-                    );
                 }
-                draw(Vector2 { x, y }, 1);
             }
             self.context.PopAxisAlignedClip();
         }
