@@ -7,10 +7,14 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 use windows::Win32::{
-    Foundation::{E_FAIL, E_INVALIDARG, HANDLE, RECT, S_FALSE},
+    Foundation::{E_FAIL, E_INVALIDARG, HANDLE, LPARAM, RECT, S_FALSE, WPARAM},
     Graphics::{Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Imaging::*},
     Media::MediaFoundation::*,
-    System::{Com::*, Threading::SetEvent},
+    System::{
+        Com::*,
+        Threading::{GetCurrentThreadId, SetEvent},
+    },
+    UI::WindowsAndMessaging::{PostThreadMessageW, WM_NULL},
 };
 use windows::core::{BSTR, HRESULT, Interface, PCWSTR, Result, implement};
 
@@ -42,6 +46,7 @@ impl Drop for Runtime {
 // reference back to the engine crosses the callback boundary.
 #[implement(IMFMediaEngineNotify)]
 struct Notify {
+    owner_thread: u32,
     error: Arc<AtomicI32>,
 }
 
@@ -56,6 +61,13 @@ impl IMFMediaEngineNotify_Impl for Notify_Impl {
                 };
                 self.error.store(code, Ordering::Release);
             }
+            MF_MEDIA_ENGINE_EVENT_FIRSTFRAMEREADY
+            | MF_MEDIA_ENGINE_EVENT_PLAYING
+            | MF_MEDIA_ENGINE_EVENT_SEEKED => unsafe {
+                // Let the player check for a fresh frame without waiting for
+                // its next timer tick. The timer still handles missed wakes.
+                let _ = PostThreadMessageW(self.owner_thread, WM_NULL, WPARAM(0), LPARAM(0));
+            },
             MF_MEDIA_ENGINE_EVENT_NOTIFYSTABLESTATE => unsafe {
                 // MF supplies this event handle, and retains ownership of it.
                 SetEvent(HANDLE(first as *mut _))?;
@@ -105,6 +117,7 @@ impl Video {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
         let error = Arc::new(AtomicI32::new(0));
         let notify: IMFMediaEngineNotify = Notify {
+            owner_thread: unsafe { GetCurrentThreadId() },
             error: error.clone(),
         }
         .into();
