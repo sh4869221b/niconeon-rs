@@ -45,13 +45,14 @@ def inject(root):
                 t.render = elapsed;
                 t.present = present.elapsed().as_nanos() as u64;
             });"""))
+    control = "control" if "fn control(" in (root / "src/player/display.rs").read_text(encoding="utf-8") else "label"
     patch("src/player/display.rs",
           ("    timeline: Timeline<", "    pub(super) timeline: Timeline<"),
           ("let layout = writer", "crate::player::smoke::record(|t| t.shaped += 1);\n            let layout = writer"),
           *timer("advance", "let step = Timeline::<", "unsafe {\n            self.context\n                .PushAxisAlignedClip"),
           *timer("ink", "unsafe {\n            self.context\n                .PushAxisAlignedClip", "Ok(())\n    }\n\n    pub fn draw("),
           ("let fraction = (clock.time_ms", "let lab_start_controls = std::time::Instant::now();\n        let fraction = (clock.time_ms"),
-          ("        self.label(\n            status,", "        let result = self.label(\n            status,"),
+          (f"        self.{control}(\n            status,", f"        let result = self.{control}(\n            status,"),
           ("DWRITE_TEXT_ALIGNMENT_TRAILING,\n        )\n", """DWRITE_TEXT_ALIGNMENT_TRAILING,
         );
         crate::player::smoke::record(|t| t.controls = lab_start_controls.elapsed().as_nanos() as u64);

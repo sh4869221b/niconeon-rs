@@ -1,18 +1,24 @@
 {
   "variants": {
-    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "deadline": "a8ad5d0989f6831da783a773bc6d69980ce1421a",
-    "dxgi": "fa628765ef23a2e0ed0342f91c01ff20e9cb09e8"
+    "command": "f770c94d0119e9229c434d291148e97563f76827",
+    "controls": "3fb707281f49c3dccfbe6286881d7002a16b26ac"
   },
-  "repeats": 2,
+  "repeats": 3,
   "scenes": [
+    "normal",
     "dense",
-    "normal"
+    "none",
+    "mixed"
   ],
   "rates": [
     2,
     1
   ],
   "proof": true,
-  "verify_live": true
+  "fixed_only": true,
+  "edges": true,
+  "recorded": [
+    "command",
+    "controls"
+  ]
 }
