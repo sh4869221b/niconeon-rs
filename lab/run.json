@@ -1,31 +1,31 @@
 {
   "variants": {
-    "period": "c018959d8825f0167e7db65828b864b2f624aa09",
-    "notify": "2ae24f40ad985a7d9608ed938e583e261cf0d730"
+    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
   },
   "repeats": 4,
   "scenes": [
     "normal",
-    "none",
-    "dense"
+    "dense",
+    "burst",
+    "none"
   ],
   "rates": [
-    1
+    1,
+    2
   ],
   "proof": true,
   "balanced_order": true,
   "posted": [
-    "period",
-    "notify"
+    "gate",
+    "joint"
   ],
   "verify_live": true,
   "scoped": [
-    "period",
-    "notify"
+    "joint"
   ],
-  "switches": {
-    "period": 3,
-    "notify": 3
-  },
-  "resumes": true
+  "cycle": [
+    "normal"
+  ],
+  "large": true
 }
