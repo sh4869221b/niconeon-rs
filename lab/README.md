@@ -13,7 +13,6 @@ The controller checks out each listed revision in a temporary worktree, instrume
 - With the upload diagnostic, the fixed trace alternates two 1080p PBGRA bitmaps. The fixed render timer then includes an update from WIC, separately measured in the upload column. This controlled test does not decode a video or call Present.
 - verify_live stores the actual displayed line IDs, lanes, widths and positions in memory, then replays the original d3c6ac8d timeline at the captured media times after both passes. The comparison checks order and position at the current and next millisecond. verified.json summarizes the frames, distinct IDs and visible entries on success. Compare display counts using the same clock because drop-time variability can alter which lines fit the per-frame layout limit.
 - In balanced_order mode the controller rotates each initial position through the variants, reversing every complete cycle. Each process still gets both its initial play and its own replay. In scoped mode the probe checks that the requested clock setting matches a moving caption on each live frame. The optional cycle check exercises minimize, restore, pause, resume, reset and EOF after timing.
-- This dedicated diagnostic build checks timeBeginPeriod denial and message-wait failure alongside the ordinary path, with paired acquire and release counters. After timing, late input, pause, restore, replacement and quit are verified with posted window messages. Use the normal playback lab to compare performance.
 - The synthetic clip was generated with FFmpeg 7.1.6.
 
 ```sh

@@ -105,10 +105,6 @@ def inject(root):
     (root / "src/player/reference.rs").write_text(original.split("#[cfg(test)]")[0], encoding="utf-8")
     with (root / "src/player.rs").open("a", encoding="utf-8") as dest:
         dest.write("\n#[cfg(test)] mod reference;\n")
-    patch("src/player.rs",
-          ("unsafe { timeBeginPeriod(Self::PERIOD_MS) }", "smoke::request_resolution(Self::PERIOD_MS)"),
-          ("unsafe {\n                timeEndPeriod(Self::PERIOD_MS);\n            }", "smoke::release_resolution(Self::PERIOD_MS);"),
-          ("unsafe {\n                        MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)\n                    }", "smoke::wait_or_fail(wait)"))
     player_text = (root / "src/player.rs").read_text(encoding="utf-8")
     paced = "false"
     if "caption_timer: Option<CaptionTimer>" in player_text:
