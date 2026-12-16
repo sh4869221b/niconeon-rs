@@ -20,7 +20,7 @@ def inject(root):
         return [(start, f"let lab_start_{label} = std::time::Instant::now();\n        " + start),
                 (end, f"crate::player::smoke::record(|t| t.{label} = lab_start_{label}.elapsed().as_nanos() as u64);\n        " + end)]
 
-    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",\n    "Win32_System_Performance",'))
+    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",'))
     patch("src/player/media.rs",
           ("    pub fn open(path: &Path) -> Result<Self> {", """    pub fn open(path: &Path) -> Result<Self> {
         Self::test_engine(path, None)
@@ -54,20 +54,6 @@ def inject(root):
                 t.render = elapsed;
                 t.present = present.elapsed().as_nanos() as u64;
             });"""))
-    # Optional diagnostic control. The no-op path leaves the default latency unchanged.
-    if "BufferCount: 2," in (root / "src/player/display.rs").read_text(encoding="utf-8"):
-        patch("src/player/display.rs",
-              ("BufferCount: 2,", "BufferCount: std::env::var(\"LAB_BUFFERS\").map(|v|v.parse().unwrap()).unwrap_or(2),"))
-    patch("src/player/display.rs",
-          ("let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;", """let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-            if let Ok(s) = std::env::var("LAB_LIMIT") {
-                let limit:u32=s.parse().unwrap();
-                let adapter:IDXGIDevice1=dxgi.cast()?;
-                if limit > 0 {
-                    adapter.SetMaximumFrameLatency(limit)?;
-                    assert_eq!(adapter.GetMaximumFrameLatency()?,limit);
-                }
-            }"""))
     control = "control" if "fn control(" in (root / "src/player/display.rs").read_text(encoding="utf-8") else "label"
     patch("src/player/display.rs",
           ("    frame: Option<ID2D1Bitmap1>,", "    pub(super) frame: Option<ID2D1Bitmap1>,"),

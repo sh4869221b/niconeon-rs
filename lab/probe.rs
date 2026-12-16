@@ -212,7 +212,6 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         geometry: Vec::with_capacity(64000),
         sizes: Vec::with_capacity(600),
     });
-    let mut stats = std::env::var_os("LAB_QUEUE").map(|_| Vec::with_capacity(1024));
     let mut paced = 0usize;
     let check_timer = std::env::var_os("LAB_SCOPED").is_some();
     let initial_cpu = cpu()?;
@@ -274,30 +273,6 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
             if let Some(t) = trace.as_mut() {
                 t.capture(p, clock.time_ms);
             }
-            if let Some(stats) = stats.as_mut() {
-                // Read statistics outside the render and Present timers. Never
-                // force a flush. Virtual displays may report unavailable data.
-                unsafe {
-                    let mut stamp = 0;
-                    windows::Win32::System::Performance::QueryPerformanceCounter(&mut stamp)?;
-                    let mut info = windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS::default();
-                    let chain = &p.display.chain;
-                    let last = chain.GetLastPresentCount().unwrap_or_default();
-                    let result = chain
-                        .GetFrameStatistics(&mut info)
-                        .err()
-                        .map_or(0, |e| e.code().0);
-                    stats.push([
-                        stamp,
-                        last as i64,
-                        result as i64,
-                        info.PresentCount as i64,
-                        info.PresentRefreshCount as i64,
-                        info.SyncRefreshCount as i64,
-                        info.SyncQPCTime,
-                    ]);
-                }
-            }
             frames.push(Frame {
                 wall,
                 position: clock.time_ms,
@@ -314,23 +289,6 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     let wall_ns = start.elapsed().as_nanos() as u64;
     let cpu_ns = cpu()? - initial_cpu;
     let (ws, peak) = memory()?;
-    if let Some(stats) = stats {
-        let path = PathBuf::from(std::env::var_os("LAB_DIR").unwrap()).join(if replay {
-            "queue-replay.json"
-        } else {
-            "queue-first.json"
-        });
-        let mut hz = 0i64;
-        let (count, limit) = unsafe {
-            windows::Win32::System::Performance::QueryPerformanceFrequency(&mut hz)?;
-            let dev: windows::Win32::Graphics::Dxgi::IDXGIDevice1 = p.display.chain.GetDevice()?;
-            (
-                p.display.chain.GetDesc1()?.BufferCount,
-                dev.GetMaximumFrameLatency()?,
-            )
-        };
-        fs::write(path,json!({"hz":hz,"buffers":count,"limit":limit,"fields":["stamp","last","status","present","refresh","sync","qpc"],"rows":stats}).to_string()).unwrap();
-    }
     assert_eq!(p.status, status);
     assert!(frames.len() > 20 && frames.last().unwrap().position > 7500);
     assert!(frames.iter().any(|f| f.count > 0) || status.contains("コメント 0 件"));

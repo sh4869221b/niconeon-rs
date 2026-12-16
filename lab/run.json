@@ -1,40 +1,21 @@
 {
   "variants": {
-    "scheduled": "4e095fd6d91032b294ecffe4912aaf8ba40eac97",
-    "three": "4e095fd6d91032b294ecffe4912aaf8ba40eac97",
-    "bounded": "4e095fd6d91032b294ecffe4912aaf8ba40eac97"
+    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b"
   },
-  "repeats": 3,
+  "repeats": 4,
   "scenes": [
+    "normal",
+    "burst",
     "dense",
-    "normal"
+    "none"
   ],
   "rates": [
-    2,
-    1
+    1,
+    2
   ],
   "proof": true,
-  "large": true,
-  "balanced_order": true,
-  "scoped": [
-    "scheduled",
-    "three",
-    "bounded"
-  ],
   "verify_live": true,
-  "queue": true,
-  "chain": {
-    "scheduled": [
-      2,
-      0
-    ],
-    "three": [
-      3,
-      0
-    ],
-    "bounded": [
-      3,
-      2
-    ]
-  }
+  "balanced_order": true,
+  "large": true
 }
