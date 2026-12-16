@@ -191,6 +191,7 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
         c.time_ms >= 1250 && p.status.contains("1 件")
     })?;
     let first = sample(&mut player, "playing")?;
+    let initial_caption = player.display.cached_caption("同期テスト").unwrap();
     let playing = player.display.control_layouts();
     assert_eq!(
         player.caption_timer.is_some(),
@@ -212,6 +213,10 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     until(&mut player, |_, _| Instant::now() >= until_release)?;
     let held = sample(&mut player, "held")?;
     assert_eq!(held.ms, paused.ms);
+    assert_eq!(
+        player.display.cached_caption("同期テスト").unwrap(),
+        initial_caption
+    );
     assert_eq!(player.display.control_layouts(), paused_labels);
     assert_eq!(held.caption_x, paused.caption_x);
     assert_eq!(held.green, paused.green);
@@ -229,6 +234,11 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     }
     let resized = sample(&mut player, "resized")?;
     assert_eq!(resized.ms, held.ms);
+    // A different row height must use a fresh DirectWrite layout.
+    assert_ne!(
+        player.display.cached_caption("同期テスト").unwrap(),
+        initial_caption
+    );
     // A different status box width requires a new right-aligned layout.
     assert_ne!(player.display.control_layouts()[2], paused_labels[2]);
     assert!(resized.caption_x.is_some());
@@ -262,6 +272,7 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     );
     until(&mut player, |_, c| c.time_ms >= 4350)?;
     assert!(sample(&mut player, "expired")?.caption_x.is_none());
+    let before_replay = player.display.cached_caption("同期テスト").unwrap();
     let later = player.display.control_layouts();
     assert_ne!(later[0], paused_labels[0]);
     assert_ne!(later[1], paused_labels[1]); // elapsed seconds changed
@@ -275,6 +286,10 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
         !c.ended && !c.paused && (1100..3000).contains(&c.time_ms)
     })?;
     let replay = sample(&mut player, "replay")?;
+    assert_eq!(
+        player.display.cached_caption("同期テスト").unwrap(),
+        before_replay
+    );
     assert_eq!(
         player.caption_timer.is_some(),
         unsafe { player.display.chain.GetDesc1()? }.BufferCount > 2
@@ -300,6 +315,7 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     assert_eq!(player.status, Failure::NoId.message());
     assert_eq!(calls.load(Ordering::Relaxed), 4);
     assert!(sample(&mut player, "no-id")?.caption_x.is_none());
+    assert!(player.display.cached_caption("同期テスト").is_none());
     assert!(player.caption_timer.is_none());
 
     send_drop(hwnd, "offline [sm12].mp4")?;

@@ -2,6 +2,7 @@
 //! on an ordinary GPU and the Windows software adapter (WARP).
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
+use std::collections::VecDeque;
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, RECT},
     Graphics::{
@@ -69,6 +70,20 @@ struct Control {
     layout: IDWriteTextLayout,
 }
 
+// The draw origin and clip change each frame, but shaping depends only on the
+// exact text and row height. Never modify a layout after measuring its width.
+struct CaptionLayouts {
+    step: f32,
+    style: IDWriteTextFormat,
+    recent: VecDeque<Caption>,
+}
+
+struct Caption {
+    text: String,
+    layout: IDWriteTextLayout,
+    width: f32,
+}
+
 pub struct Display {
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -78,6 +93,7 @@ pub struct Display {
     spare_buffer: bool,
     frame: Option<ID2D1Bitmap1>,
     controls: [Option<Control>; 3],
+    layouts: Option<CaptionLayouts>,
     timeline: Timeline<IDWriteTextLayout>,
 }
 
@@ -127,6 +143,7 @@ impl Display {
                 spare_buffer: desc.BufferCount > 2,
                 frame: None,
                 controls: [None, None, None],
+                layouts: None,
                 timeline: Timeline::new(Vec::new()),
             })
         }
@@ -189,12 +206,23 @@ impl Display {
     }
 
     pub fn set_comments(&mut self, rows: Vec<Comment>) {
+        self.layouts = None;
         self.timeline = Timeline::new(rows);
     }
 
     pub fn update_frame(&mut self, source: &IWICBitmap) -> Result<()> {
         self.frame = Some(unsafe { self.context.CreateBitmapFromWicBitmap(source, None)? });
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn cached_caption(&self, text: &str) -> Option<IDWriteTextLayout> {
+        self.layouts
+            .as_ref()?
+            .recent
+            .iter()
+            .find(|row| row.text == text)
+            .map(|row| row.layout.clone())
     }
 
     fn ink(&self, rgb: u32) -> &ID2D1SolidColorBrush {
@@ -451,19 +479,42 @@ impl Display {
         let width = area.right - area.left;
         let height = area.bottom - area.top;
         let step = Timeline::<IDWriteTextLayout>::row_height(height);
-        let style = self.format(step * 0.68, true)?;
+        if self.layouts.as_ref().is_none_or(|cache| cache.step != step) {
+            self.layouts = Some(CaptionLayouts {
+                step,
+                style: self.format(step * 0.68, true)?,
+                recent: VecDeque::new(),
+            });
+        }
+        let cache = self.layouts.as_mut().ok_or(E_FAIL)?;
         let writer = &self.writer;
         self.timeline.advance(now, width, height, |text| unsafe {
+            if let Some(at) = cache.recent.iter().position(|row| row.text == text)
+                && let Some(row) = cache.recent.remove(at)
+            {
+                let hit = (row.layout.clone(), row.width);
+                cache.recent.push_front(row);
+                return Some(hit);
+            }
             let layout = writer
                 .CreateTextLayout(
                     &text.encode_utf16().collect::<Vec<_>>(),
-                    &style,
+                    &cache.style,
                     65536.0,
                     step,
                 )
                 .ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
+            // Hold only the last 32 distinct texts, even across dense bursts.
+            if cache.recent.len() == 32 {
+                cache.recent.pop_back();
+            }
+            cache.recent.push_front(Caption {
+                text: text.to_owned(),
+                layout: layout.clone(),
+                width: metrics.width,
+            });
             Some((layout, metrics.width))
         });
         unsafe {
