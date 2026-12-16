@@ -64,7 +64,7 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
 // Keep the original layout for devices that cannot record or close a list.
 struct Caption {
     text: IDWriteTextLayout,
-    drawing: OnceCell<Option<ID2D1CommandList>>,
+    drawing: OnceCell<Option<[ID2D1CommandList; 2]>>,
 }
 
 pub struct Display {
@@ -355,42 +355,18 @@ impl Display {
         )
     }
 
-    fn draw_layout(
-        &self,
-        context: &ID2D1DeviceContext,
-        layout: &IDWriteTextLayout,
-        x: f32,
-        y: f32,
-        radius: f32,
-    ) {
-        unsafe {
-            for (dx, dy) in [(-radius, 0.0), (radius, 0.0), (0.0, -radius), (0.0, radius)] {
-                context.DrawTextLayout(
-                    Vector2 {
-                        x: x + dx,
-                        y: y + dy,
-                    },
-                    layout,
-                    self.ink(0x000000),
-                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-                );
-            }
-            context.DrawTextLayout(
-                Vector2 { x, y },
-                layout,
-                self.ink(0xffffff),
-                D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-            );
-        }
-    }
-
-    fn record_layout(&self, layout: &IDWriteTextLayout, radius: f32) -> Result<ID2D1CommandList> {
+    fn record_ink(&self, layout: &IDWriteTextLayout, rgb: u32) -> Result<ID2D1CommandList> {
         unsafe {
             let recorder = self.recorder.as_ref().ok_or(E_FAIL)?;
             let commands = recorder.CreateCommandList()?;
             recorder.SetTarget(&commands);
             recorder.BeginDraw();
-            self.draw_layout(recorder, layout, 0.0, 0.0, radius);
+            recorder.DrawTextLayout(
+                Vector2 { x: 0.0, y: 0.0 },
+                layout,
+                self.ink(rgb),
+                D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+            );
             let result = recorder.EndDraw(None, None);
             recorder.SetTarget(None);
             result?;
@@ -431,23 +407,44 @@ impl Display {
                 let x = area.left + line.left(now, width);
                 let y = area.top + step * line.lane as f32;
                 let radius = (step * 0.04).max(1.0);
-                // Record only admitted lines. Replaying the original four strokes
-                // and fill at a fractional offset avoids resampling a text bitmap.
-                if let Some(commands) = line
-                    .layout
-                    .drawing
-                    .get_or_init(|| self.record_layout(&line.layout.text, radius).ok())
-                {
-                    self.context.DrawImage(
-                        commands,
-                        Some(&Vector2 { x, y }),
-                        None,
-                        D2D1_INTERPOLATION_MODE_LINEAR,
-                        D2D1_COMPOSITE_MODE_SOURCE_OVER,
+                // Round each final stroke origin exactly as on the direct path.
+                // Baking the fractional radius into a translated command list
+                // can move a glyph by one rasterization step.
+                let caption = &line.layout;
+                let layers = caption.drawing.get_or_init(|| {
+                    Some([
+                        self.record_ink(&caption.text, 0x000000).ok()?,
+                        self.record_ink(&caption.text, 0xffffff).ok()?,
+                    ])
+                });
+                let draw = |point: Vector2, layer: usize| {
+                    if let Some(cached) = layers {
+                        self.context.DrawImage(
+                            &cached[layer],
+                            Some(&point),
+                            None,
+                            D2D1_INTERPOLATION_MODE_LINEAR,
+                            D2D1_COMPOSITE_MODE_SOURCE_OVER,
+                        );
+                    } else {
+                        self.context.DrawTextLayout(
+                            point,
+                            &caption.text,
+                            self.ink([0x000000, 0xffffff][layer]),
+                            D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                        );
+                    }
+                };
+                for (dx, dy) in [(-radius, 0.0), (radius, 0.0), (0.0, -radius), (0.0, radius)] {
+                    draw(
+                        Vector2 {
+                            x: x + dx,
+                            y: y + dy,
+                        },
+                        0,
                     );
-                } else {
-                    self.draw_layout(&self.context, &line.layout.text, x, y, radius);
                 }
+                draw(Vector2 { x, y }, 1);
             }
             self.context.PopAxisAlignedClip();
         }
