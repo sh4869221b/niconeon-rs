@@ -9,13 +9,20 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::ValidateRect,
-    System::LibraryLoader::GetModuleHandleW,
+    System::{
+        LibraryLoader::GetModuleHandleW,
+        Threading::{
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW,
+            SYNCHRONIZATION_SYNCHRONIZE, SetWaitableTimer, TIMER_MODIFY_STATE,
+        },
+    },
     UI::{HiDpi::*, Input::KeyboardAndMouse::VK_SPACE, Shell::*, WindowsAndMessaging::*},
 };
-use windows::core::{Error, HSTRING, Result, w};
+use windows::core::{Error, HSTRING, Owned, Result, w};
 
 #[derive(Default)]
 struct Events {
@@ -131,6 +138,75 @@ struct Movie {
     pending: Option<Pending>,
 }
 
+// Leave the ordinary window timer in place for idle windows and older systems.
+struct FrameClock {
+    timer: Owned<HANDLE>,
+    next: Instant,
+}
+
+impl FrameClock {
+    const INTERVAL: Duration = Duration::from_nanos(16_666_667);
+
+    fn new() -> Result<Self> {
+        let timer = unsafe {
+            Owned::new(CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                (TIMER_MODIFY_STATE | SYNCHRONIZATION_SYNCHRONIZE).0,
+            )?)
+        };
+        Ok(Self {
+            timer,
+            next: Instant::now() + Self::INTERVAL,
+        })
+    }
+
+    fn wait(&mut self, window: HWND) -> Result<Option<MSG>> {
+        let left = self.next.saturating_duration_since(Instant::now());
+        let mut message = MSG::default();
+        unsafe {
+            if !left.is_zero() {
+                let due = -(left.as_nanos().div_ceil(100) as i64);
+                SetWaitableTimer(*self.timer, &due, 0, None, None, false)?;
+                loop {
+                    let signal = MsgWaitForMultipleObjectsEx(
+                        Some(&[*self.timer]),
+                        100,
+                        QS_ALLINPUT,
+                        MWMO_INPUTAVAILABLE,
+                    );
+                    if signal == WAIT_OBJECT_0 {
+                        break;
+                    }
+                    if signal == WAIT_FAILED || signal == WAIT_TIMEOUT {
+                        return Err(E_FAIL.into());
+                    }
+                    if !PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                        // A synchronous window message can also set player events.
+                        return Ok(None);
+                    }
+                    if message.message != WM_TIMER
+                        || message.hwnd != window
+                        || message.wParam.0 != 1
+                    {
+                        return Ok(Some(message));
+                    }
+                }
+            }
+            // A late frame must neither starve input nor queue catch-up draws.
+            let now = Instant::now();
+            self.next += Self::INTERVAL;
+            if self.next <= now {
+                self.next = now + Self::INTERVAL;
+            }
+            Ok(PeekMessageW(&mut message, None, 0, 0, PM_REMOVE)
+                .as_bool()
+                .then_some(message))
+        }
+    }
+}
+
 struct Player {
     window: HWND,
     display: Display,
@@ -139,6 +215,8 @@ struct Player {
     status: String,
     title: String,
     last_clock: Option<Clock>,
+    timer: Option<FrameClock>,
+    timer_unavailable: bool,
 }
 
 impl Player {
@@ -152,6 +230,8 @@ impl Player {
             status: String::new(),
             title: String::new(),
             last_clock: None,
+            timer: None,
+            timer_unavailable: false,
         })
     }
 
@@ -272,16 +352,42 @@ impl Player {
         Ok(true)
     }
 
-    fn step(&mut self) -> Result<bool> {
-        let mut msg = MSG::default();
-        unsafe {
-            match GetMessageW(&mut msg, None, 0, 0).0 {
-                -1 => return Err(Error::from_thread()),
-                0 => return Ok(false),
-                _ => {}
+    fn wait_for_input(&mut self) -> Result<Option<MSG>> {
+        let playing = self.last_clock.is_some_and(|c| !c.paused && !c.ended)
+            && self.movie.as_ref().is_some_and(|m| m.video.pts.is_some())
+            && !unsafe { IsIconic(self.window).as_bool() };
+        if !playing {
+            self.timer = None;
+        } else if self.timer.is_none() && !self.timer_unavailable {
+            self.timer = FrameClock::new().ok();
+            self.timer_unavailable = self.timer.is_none();
+        }
+
+        if let Some(timer) = self.timer.as_mut() {
+            match timer.wait(self.window) {
+                Ok(message) => return Ok(message),
+                Err(_) => {
+                    self.timer = None;
+                    self.timer_unavailable = true;
+                }
             }
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        }
+        let mut msg = MSG::default();
+        if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 == -1 {
+            return Err(Error::from_thread());
+        }
+        Ok(Some(msg))
+    }
+
+    fn step(&mut self) -> Result<bool> {
+        if let Some(msg) = self.wait_for_input()? {
+            if msg.message == WM_QUIT {
+                return Ok(false);
+            }
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
         if self.render()? {
             self.display.present()?;
