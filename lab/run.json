@@ -1,33 +1,33 @@
 {
   "variants": {
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "zero": "e81d962c77aeb40809ea36f44e3a6f2198f5efce",
-    "transform": "04a4c7de5deeb31f959089f71c71731941453e3c"
+    "short": "a2314193147a43d635fc10b05d0b47082b504041",
+    "responsive": "d5a5638e8dd2fcbdb36cfc42d53fb6b5a3612cde"
   },
   "repeats": 3,
   "scenes": [
-    "dense_1080",
-    "dense_540",
-    "normal_540",
-    "burst_720",
-    "mixed_odd"
+    "burst",
+    "dense",
+    "normal"
   ],
   "rates": [
     1,
     2
   ],
   "proof": true,
-  "views": {
-    "dense_1080": "1920x1130",
-    "dense_540": "960x590",
-    "normal_540": "960x590",
-    "burst_720": "1280x770",
-    "mixed_odd": "981x734"
-  },
-  "fixed_only": true,
+  "large": true,
   "balanced_order": true,
-  "recorded": [
-    "zero",
-    "transform"
+  "verify_live": true,
+  "scoped": [
+    "short",
+    "responsive"
+  ],
+  "timer_probe_ms": {
+    "gate": 16,
+    "short": 15,
+    "responsive": 16
+  },
+  "cycle": [
+    "normal"
   ]
 }
