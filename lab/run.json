@@ -5,7 +5,8 @@
   },
   "repeats": 4,
   "scenes": [
-    "normal_1080"
+    "normal_540",
+    "dense_1080"
   ],
   "rates": [
     1
@@ -26,7 +27,8 @@
     "mapped"
   ],
   "views": {
-    "normal_1080": "1920x1130"
+    "normal_540": "960x590",
+    "dense_1080": "1920x1130"
   },
-  "clip": "clock32"
+  "clip": "clock60"
 }
