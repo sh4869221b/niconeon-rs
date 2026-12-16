@@ -89,6 +89,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
     LRESULT(0)
 }
 
+const FRAME_TIMER: usize = 1;
+
 fn create_window() -> Result<HWND> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -118,7 +120,7 @@ fn create_window() -> Result<HWND> {
             None,
         )?;
         DragAcceptFiles(window, true);
-        if SetTimer(Some(window), 1, 16, None) == 0 {
+        if SetTimer(Some(window), FRAME_TIMER, 16, None) == 0 {
             return Err(Error::from_thread());
         }
         let _ = ShowWindow(window, SW_SHOW);
@@ -135,23 +137,26 @@ struct Movie {
 
 // Let short waits complete more predictably while captions are moving.
 // Pair each successful request with one release, including on errors or exit.
-struct CaptionTimer(bool, Instant);
+struct CaptionTimer {
+    active: bool,
+    next: Instant,
+}
 
 impl CaptionTimer {
     const PERIOD_MS: u32 = 1;
     const INTERVAL: Duration = Duration::from_nanos(16_666_667);
 
     fn request() -> Self {
-        Self(
-            unsafe { timeBeginPeriod(Self::PERIOD_MS) } == TIMERR_NOERROR,
-            Instant::now() + Self::INTERVAL,
-        )
+        Self {
+            active: unsafe { timeBeginPeriod(Self::PERIOD_MS) } == TIMERR_NOERROR,
+            next: Instant::now() + Self::INTERVAL,
+        }
     }
 }
 
 impl Drop for CaptionTimer {
     fn drop(&mut self) {
-        if self.0 {
+        if self.active {
             unsafe {
                 timeEndPeriod(Self::PERIOD_MS);
             }
@@ -303,39 +308,44 @@ impl Player {
         Ok(true)
     }
 
+    // The normal WM_TIMER remains installed for idle playback, unsupported
+    // timer resolutions and wait failures. While captions move, wait for
+    // input or a frame deadline so rendering time doesn't shift the next tick.
     fn next_message(&mut self) -> Result<Option<MSG>> {
         let mut msg = MSG::default();
-        if let Some(timer) = self.caption_timer.as_mut().filter(|timer| timer.0) {
+        if let Some(timer) = self.caption_timer.as_mut().filter(|timer| timer.active) {
             loop {
                 let now = Instant::now();
-                if timer.1 <= now {
-                    timer.1 += CaptionTimer::INTERVAL;
-                    if timer.1 <= now {
-                        timer.1 = now + CaptionTimer::INTERVAL;
+                let due = timer.next <= now;
+                if due {
+                    timer.next += CaptionTimer::INTERVAL;
+                    if timer.next <= now {
+                        // A slow frame must not trigger a burst of catch-up draws.
+                        timer.next = now + CaptionTimer::INTERVAL;
                     }
-                    // Also remove a pending message on late frames so a slow
-                    // renderer never starves the controls or a close request.
-                    return Ok(
-                        unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() }
-                            .then_some(msg),
-                    );
+                } else {
+                    let wait = (timer.next - now).as_nanos().div_ceil(1_000_000) as u32;
+                    let signal = unsafe {
+                        MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+                    };
+                    if signal == WAIT_TIMEOUT {
+                        continue;
+                    }
+                    if signal != WAIT_OBJECT_0 {
+                        break;
+                    }
                 }
-                let wait = (timer.1 - now).as_nanos().div_ceil(1_000_000) as u32;
-                let signal = unsafe {
-                    MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
-                };
-                if signal == WAIT_TIMEOUT {
-                    continue;
-                }
-                if signal != WAIT_OBJECT_0 {
-                    break;
-                }
+                // Poll even when late so input and WM_QUIT cannot be starved.
+                // PeekMessage can deliver sent messages without dequeuing one.
                 if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() } {
-                    // PeekMessage may have delivered a sent window message.
                     return Ok(None);
                 }
-                // The normal window timer remains active as a fallback.
-                if msg.message != WM_TIMER || msg.hwnd != self.window || msg.wParam.0 != 1 {
+                if due
+                    || msg.message != WM_TIMER
+                    || msg.hwnd != self.window
+                    || msg.wParam.0 != FRAME_TIMER
+                    || msg.lParam.0 != 0
+                {
                     return Ok(Some(msg));
                 }
             }
