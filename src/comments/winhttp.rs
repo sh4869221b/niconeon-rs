@@ -72,8 +72,11 @@ fn exchange(req: Request<'_>, endpoint: Endpoint) -> Response {
         ),
     };
     let path = wide(req.path);
+    // v3_guest negotiates its route as text/html before returning JSON.
+    // Restricting Accept to application/json produces 406. We still parse
+    // and check the JSON envelope for both requests in comments::response.
     let mut headers = String::from(
-        "Accept: application/json\r\nX-Frontend-Id: 6\r\nX-Frontend-Version: 0\r\nX-Niconico-Language: ja-jp\r\n",
+        "Accept: */*\r\nX-Frontend-Id: 6\r\nX-Frontend-Version: 0\r\nX-Niconico-Language: ja-jp\r\n",
     );
     let verb = if req.post.is_some() {
         headers.push_str("Content-Type: text/plain;charset=UTF-8\r\n");
@@ -162,30 +165,6 @@ fn exchange(req: Request<'_>, endpoint: Endpoint) -> Response {
         }
         Ok((status, bytes))
     }
-}
-
-#[cfg(test)]
-#[test]
-#[ignore = "manual one-video guest check, never used by CI"]
-fn public_guest_sm9() {
-    use super::{Transport, VideoId, fetch};
-    use std::sync::{Arc, atomic::AtomicBool};
-    let transport: Transport = Arc::new(|req| {
-        let host = req.host;
-        let response = send(req);
-        if let Ok((status, _)) = response.as_ref() {
-            eprintln!("{host} HTTP {status}");
-        }
-        response
-    });
-    let rows = fetch(
-        &VideoId::parse("sm9").unwrap(),
-        &transport,
-        &AtomicBool::new(false),
-    )
-    .unwrap();
-    eprintln!("{} comments", rows.len());
-    assert!(!rows.is_empty());
 }
 
 #[cfg(test)]

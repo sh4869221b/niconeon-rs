@@ -1,0 +1,24 @@
+name: Public guest smoke test
+
+# A single intentional live lookup. No requests on normal PRs or main pushes.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['verify-guest/**']
+
+permissions:
+  contents: read
+
+jobs:
+  guest:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[guest-smoke]')
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Drop synthetic MP4 and verify live guest glyphs in memory
+        run: |
+          git rev-parse HEAD
+          cargo test --release --locked public_guest_sm9 -- --ignored --nocapture

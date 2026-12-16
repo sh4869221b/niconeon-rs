@@ -44,6 +44,13 @@ fn winhttp_sends_anonymous_get_and_post_and_decodes_utf8() {
         for index in 0..2 {
             let (mut socket, _) = listener.accept().unwrap();
             let (header, body) = receive(&mut socket);
+            assert_eq!(
+                header
+                    .lines()
+                    .filter(|s| s.starts_with("accept:"))
+                    .collect::<Vec<_>>(),
+                ["accept: */*"]
+            );
             assert!(header.contains("\r\nx-frontend-id: 6\r\n"));
             assert!(header.contains("\r\nx-frontend-version: 0\r\n"));
             assert!(!header.contains("\r\ncookie:") && !header.contains("authorization:"));

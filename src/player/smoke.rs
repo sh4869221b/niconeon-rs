@@ -1,5 +1,5 @@
-//! Only the HTTPS boundary is substituted. Exercise the real HWND, message
-//! pump, local MF decoder, clock and D3D11 buffer passed to Present.
+//! Exercise the real HWND, message pump, MF decoder, clock and D3D11
+//! buffer passed to Present. Only the opt-in guest test uses live HTTPS.
 use super::*;
 use crate::comments::{COMMENT_HOST, Response, WATCH_HOST};
 use serde_json::{Value, json};
@@ -57,6 +57,10 @@ struct Sample {
 // Read back the actual composed surface, even on runners without a visible
 // desktop. The synthetic movie has no white pixels. Exclude the controls.
 fn sample(player: &mut Player, label: &str) -> Result<Sample> {
+    read_back(player, Some(label))
+}
+
+fn read_back(player: &mut Player, synthetic_label: Option<&str>) -> Result<Sample> {
     unsafe {
         SendMessageW(player.window, WM_PAINT, None, None);
         assert!(player.render()?);
@@ -83,7 +87,11 @@ fn sample(player: &mut Player, label: &str) -> Result<Sample> {
         }
         context.Unmap(&staging, 0);
         player.display.present()?;
-        if std::env::var_os("NICONEON_TEST_FRAMES").is_some() {
+        // Live frames never get a label and must not be saved, even if the
+        // environment variable for synthetic snapshots happens to be set.
+        if let Some(label) = synthetic_label
+            && std::env::var_os("NICONEON_TEST_FRAMES").is_some()
+        {
             let mut bytes = format!("P6\n{width} {height}\n255\n").into_bytes();
             for p in pixels.as_chunks::<4>().0 {
                 bytes.extend_from_slice(&[p[2], p[1], p[0]]);
@@ -115,7 +123,7 @@ fn sample(player: &mut Player, label: &str) -> Result<Sample> {
             green: pixels[(width * (height / 2) + width / 2) * 4 + 1],
             caption_x: (count > 25).then(|| sum as f32 / (count as f32 * width as f32)),
         };
-        eprintln!("{label}: {sample:?}");
+        eprintln!("{}: {sample:?}", synthetic_label.unwrap_or("guest"));
         Ok(sample)
     }
 }
@@ -292,6 +300,81 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     ] {
         let _ = fs::remove_file(dir.join(name));
     }
+    let _ = fs::remove_dir(dir);
+    Ok(())
+}
+
+#[test]
+#[ignore = "opt-in: one public guest lookup with real WinHTTP and live overlay"]
+fn public_guest_sm9() -> Result<()> {
+    let _runtime = Runtime::start()?;
+    let mut player = Player::new(Arc::new(|req| {
+        let host = req.host;
+        let response = winhttp::send(req);
+        if let Ok((status, _)) = response.as_ref() {
+            eprintln!("{host} HTTP {status}");
+        }
+        response
+    }))?;
+    let hwnd = player.window;
+    let toggle = || unsafe {
+        SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None);
+    };
+    let name = "公開確認 [sm9].mp4";
+    send_drop(hwnd, name)?;
+    // Keep the short fixture near its beginning while the background
+    // request completes. Never retry a refused request.
+    until(&mut player, |p, c| {
+        !c.paused && c.time_ms >= 150 && p.movie.as_ref().unwrap().video.pts.is_some()
+    })?;
+    toggle();
+    until(&mut player, |p, c| {
+        c.paused && p.movie.as_ref().unwrap().pending.is_none()
+    })?;
+    let count = player
+        .status
+        .split_whitespace()
+        .rev()
+        .nth(1)
+        .and_then(|s| s.parse::<usize>().ok())
+        .unwrap_or_default();
+    assert!(count > 0, "guest lookup failed: {}", player.status);
+    eprintln!("sm9: {count} comments");
+    let start = player.movie.as_ref().unwrap().video.pts.unwrap();
+    toggle();
+    let mut next = 900;
+    loop {
+        until(&mut player, |_, c| {
+            c.ended || (!c.paused && c.time_ms >= next)
+        })?;
+        let frame = read_back(&mut player, None)?;
+        if frame.caption_x.is_some() && frame.pts > start {
+            break;
+        }
+        assert!(
+            !player.last_clock.unwrap().ended,
+            "no guest glyphs during fixture"
+        );
+        next = frame.ms + 250;
+    }
+
+    // Compare the same decoded frame with and without its guest captions.
+    // No response, thread information or image leaves this process.
+    toggle();
+    until(&mut player, |_, c| c.paused)?;
+    let overlay = read_back(&mut player, None)?;
+    assert!(overlay.caption_x.is_some());
+    player.display.set_comments(Vec::new());
+    let bare = read_back(&mut player, None)?;
+    assert_eq!((overlay.ms, overlay.pts), (bare.ms, bare.pts));
+    assert!(bare.caption_x.is_none());
+    eprintln!("D3D11: guest glyphs verified against the same uncaptioned frame");
+    unsafe {
+        DestroyWindow(hwnd)?;
+    }
+    drop(player);
+    let dir = std::env::temp_dir().join(format!("niconeon-test-{}", std::process::id()));
+    let _ = fs::remove_file(dir.join(name));
     let _ = fs::remove_dir(dir);
     Ok(())
 }
