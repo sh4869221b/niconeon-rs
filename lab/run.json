@@ -1,19 +1,18 @@
 {
   "variants": {
     "before": "9011690da631616391c4e6b2deda122de936b100",
-    "mapped": "030f233dd23213c5d9c9e0a63a2646c19e783976",
-    "allocate": "030f233dd23213c5d9c9e0a63a2646c19e783976",
-    "view": "030f233dd23213c5d9c9e0a63a2646c19e783976",
-    "first": "030f233dd23213c5d9c9e0a63a2646c19e783976",
-    "later": "030f233dd23213c5d9c9e0a63a2646c19e783976",
-    "copy": "030f233dd23213c5d9c9e0a63a2646c19e783976"
+    "mapped": "030f233dd23213c5d9c9e0a63a2646c19e783976"
   },
-  "repeats": 1,
+  "repeats": 4,
   "scenes": [
-    "dense"
+    "normal_540",
+    "dense_1080",
+    "burst_1080",
+    "none"
   ],
   "rates": [
-    1
+    1,
+    2
   ],
   "proof": true,
   "verify_live": true,
@@ -22,31 +21,19 @@
   "mapped": [
     "mapped"
   ],
-  "large": true,
-  "all_transfers": true,
-  "faults": {
-    "allocate": "allocate",
-    "view": "view",
-    "first": "first",
-    "later": "later",
-    "copy": "copy"
+  "views": {
+    "normal_540": "960x590",
+    "dense_1080": "1920x1130",
+    "burst_1080": "1920x1130",
+    "none": "960x590"
   },
   "posted": [
     "before",
-    "mapped",
-    "allocate",
-    "view",
-    "first",
-    "later",
-    "copy"
+    "mapped"
   ],
   "scoped": [
     "before",
-    "mapped",
-    "allocate",
-    "view",
-    "first",
-    "later",
-    "copy"
-  ]
+    "mapped"
+  ],
+  "cross_clock": true
 }
