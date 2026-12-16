@@ -1,22 +1,26 @@
 {
   "variants": {
-    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "precision": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "moderate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5"
+    "wic": "f770c94d0119e9229c434d291148e97563f76827",
+    "again": "f770c94d0119e9229c434d291148e97563f76827",
+    "surface": "f770c94d0119e9229c434d291148e97563f76827"
   },
-  "repeats": 2,
+  "repeats": 1,
   "scenes": [
-    "dense",
-    "normal"
+    "dense"
   ],
   "rates": [
-    2,
-    1
+    1,
+    2
   ],
   "proof": true,
   "verify_live": true,
-  "period": {
-    "precision": 1,
-    "moderate": 4
-  }
+  "direct_video": [
+    "surface"
+  ],
+  "video_proof": true,
+  "recorded": [
+    "wic",
+    "again",
+    "surface"
+  ]
 }
