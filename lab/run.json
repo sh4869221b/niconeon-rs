@@ -1,59 +1,35 @@
 {
   "variants": {
-    "baseline": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b",
-    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "sample": "f55d87699cadfee989bc592db6a416a94691fdbd",
-    "bar": "e51f19e66cde8c0e47c4972c00f393e637d3f8a4"
+    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "again": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
   },
-  "repeats": 1,
+  "repeats": 3,
   "scenes": [
-    "burst_720",
-    "dense_540",
-    "mixed_125",
-    "normal_150",
+    "burst_1080",
     "dense_1080",
-    "unique_odd",
-    "scripts_175",
-    "mixed_odd",
-    "repeat_odd",
-    "simultaneous_720",
-    "none",
-    "normal_small",
-    "late_540",
-    "limit_720"
+    "burst_540",
+    "dense_540"
   ],
   "rates": [
-    1
+    2
   ],
   "proof": true,
   "views": {
-    "burst_720": "1280x770",
-    "dense_540": "960x590",
-    "mixed_125": "995x709",
-    "normal_150": "1559x955",
+    "burst_1080": "1920x1130",
     "dense_1080": "1920x1130",
-    "unique_odd": "1159x706",
-    "scripts_175": "1437x818",
-    "mixed_odd": "813x740",
-    "repeat_odd": "1032x727",
-    "simultaneous_720": "1280x770",
-    "none": "960x590",
-    "normal_small": "465x288",
-    "late_540": "960x590",
-    "limit_720": "1280x770"
+    "burst_540": "960x590",
+    "dense_540": "960x590"
   },
-  "dpi": {
-    "mixed_125": 120,
-    "normal_150": 144,
-    "scripts_175": 168,
-    "mixed_odd": 117,
-    "repeat_odd": 192,
-    "normal_small": 121
-  },
-  "fixed_only": true,
-  "labels": true,
-  "edges": true,
-  "every": true,
-  "pattern": true,
-  "startup": true
+  "verify_live": true,
+  "balanced_order": true,
+  "cross_clock": true,
+  "posted": [
+    "gate",
+    "again",
+    "joint"
+  ],
+  "scoped": [
+    "joint"
+  ]
 }
