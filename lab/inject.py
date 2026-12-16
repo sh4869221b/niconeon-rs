@@ -22,6 +22,14 @@ def inject(root):
 
     patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",'))
     patch("src/player/media.rs",
+          ("    pub fn open(path: &Path) -> Result<Self> {", """    pub fn open(path: &Path) -> Result<Self> {
+        Self::test_engine(path, None)
+    }
+    pub(super) fn test_engine(path: &Path, manager: Option<&IMFDXGIDeviceManager>) -> Result<Self> {"""),
+          ("            let engine = factory.CreateInstance(0, &attributes)?;", """            if let Some(device) = manager {
+                attributes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, device)?;
+            }
+            let engine = factory.CreateInstance(0, &attributes)?;"""),
           ("    engine: IMFMediaEngine,", "    pub(super) engine: IMFMediaEngine,"),
           ("            player.engine.Play()?;", """            let rate: f64 = std::env::var("LAB_RATE").unwrap().parse().unwrap();
             player.engine.SetDefaultPlaybackRate(rate)?;

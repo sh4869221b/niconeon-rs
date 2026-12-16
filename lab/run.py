@@ -121,6 +121,8 @@ def run(temp):
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
+                    if config.get("surfaces", False):
+                        env["LAB_SURFACES"] = "1"
                     if config.get("verify_live", False):
                         env["LAB_VERIFY_LIVE"] = "1"
                     if config.get("edges", False):
@@ -136,6 +138,14 @@ def run(temp):
                     print("START", label)
                     process(progs[tag], "player::smoke::profile_synthetic", "--exact",
                             "--ignored", "--nocapture", "--test-threads=1", env=env, timeout=120)
+                    if "LAB_SURFACES" in env:
+                        transfers = json.loads((folder/"surfaces.json").read_text())
+                        for sample in sorted(folder.glob("sample-*.raw")):
+                            _,mode,kind=sample.stem.split("-")
+                            transfers[mode][kind]=sha(sample)
+                            sample.unlink()
+                        save(folder/"surfaces.json",transfers)
+                        print("SURFACES",label,json.dumps(transfers))
                     if "LAB_VERIFY_LIVE" in env:
                         passed=json.loads((folder/"verified.json").read_text())
                         for attempt,meta in passed.items():

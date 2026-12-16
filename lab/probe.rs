@@ -328,6 +328,12 @@ fn csv(path: &Path, frames: &[Frame]) {
 fn read_proof(p: &Player) -> Result<Vec<u8>> {
     unsafe {
         let back: ID3D11Texture2D = p.display.chain.GetBuffer(0)?;
+        texture_bytes(&back)
+    }
+}
+
+fn texture_bytes(back: &ID3D11Texture2D) -> Result<Vec<u8>> {
+    unsafe {
         let device = back.GetDevice()?;
         let context = device.GetImmediateContext()?;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -339,7 +345,7 @@ fn read_proof(p: &Player) -> Result<Vec<u8>> {
         let mut staging = None;
         device.CreateTexture2D(&desc, None, Some(&mut staging))?;
         let staging = staging.ok_or(E_FAIL)?;
-        context.CopyResource(&staging, &back);
+        context.CopyResource(&staging, back);
         let mut map = D3D11_MAPPED_SUBRESOURCE::default();
         context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
         let pitch = desc.Width as usize * 4;
@@ -350,6 +356,118 @@ fn read_proof(p: &Player) -> Result<Vec<u8>> {
         }
         context.Unmap(&staging, 0);
         Ok(pixels)
+    }
+}
+
+// Compatibility diagnostic only. Each transfer reads the same paused video sample.
+// No mapped bytes or second engine are part of a timed playback pass.
+fn surface_check(p: &mut Player, path: &Path, dir: &Path, managed: bool) -> Result<Value> {
+    use windows::Win32::{
+        Graphics::Dxgi::{Common::*, IDXGISurface},
+        Media::MediaFoundation::{
+            MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA, MFARGB, MFCreateDXGIDeviceManager,
+        },
+    };
+    unsafe {
+        let device: ID3D11Device = p.display.chain.GetDevice()?;
+        let mut manager = None;
+        if managed {
+            let guard: ID3D11Multithread = device.GetImmediateContext()?.cast()?;
+            let _ = guard.SetMultithreadProtected(true);
+            let mut token = 0;
+            MFCreateDXGIDeviceManager(&mut token, &mut manager)?;
+            manager
+                .as_ref()
+                .ok_or(E_FAIL)?
+                .ResetDevice(&device, token)?;
+        }
+        let video = Video::test_engine(path, manager.as_ref())?;
+        let engine = &video.engine;
+        let start = Instant::now();
+        let mut pts = 0;
+        loop {
+            if !p.step()? || start.elapsed() > Duration::from_secs(10) {
+                return Err(E_FAIL.into());
+            }
+            if engine.GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA.0 as u16 {
+                continue;
+            }
+            let result = (engine.vtable().OnVideoStreamTick)(engine.as_raw(), &mut pts);
+            result.ok()?;
+            if result == S_OK {
+                break;
+            }
+        }
+        engine.Pause()?;
+        let mut width = 0;
+        let mut height = 0;
+        engine.GetNativeVideoSize(Some(&mut width), Some(&mut height))?;
+        assert_eq!((width, height), (1920, 1080));
+        let dst = RECT {
+            left: 0,
+            top: 0,
+            right: width as i32,
+            bottom: height as i32,
+        };
+        let border = MFARGB {
+            rgbAlpha: 255,
+            ..Default::default()
+        };
+        let wic: IWICImagingFactory =
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let bitmap = wic.CreateBitmap(
+            width,
+            height,
+            &GUID_WICPixelFormat32bppPBGRA,
+            WICBitmapCacheOnDemand,
+        )?;
+        let stride = width * 4;
+        let mut data = vec![0u8; (stride * height) as usize];
+        let initial = D3D11_SUBRESOURCE_DATA {
+            pSysMem: data.as_ptr().cast(),
+            SysMemPitch: stride,
+            SysMemSlicePitch: stride * height,
+        };
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: (D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0) as u32,
+            ..Default::default()
+        };
+        let mut dest = None;
+        device.CreateTexture2D(&desc, Some(&initial), Some(&mut dest))?;
+        let texture = dest.ok_or(E_FAIL)?;
+        let surface: IDXGISurface = texture.cast()?;
+        let mut results = json!({"pts":pts});
+        let label = if managed { "manager" } else { "software" };
+        for kind in ["wic", "surface", "texture", "wic2"] {
+            let result = match kind {
+                "surface" => engine.TransferVideoFrame(&surface, None, &dst, Some(&border)),
+                "texture" => engine.TransferVideoFrame(&texture, None, &dst, Some(&border)),
+                _ => engine.TransferVideoFrame(&bitmap, None, &dst, Some(&border)),
+            };
+            if let Err(err) = result {
+                results[kind] = json!(format!("{:08x}", err.code().0));
+                continue;
+            }
+            let bytes = if kind.starts_with("wic") {
+                bitmap.CopyPixels(std::ptr::null(), stride, &mut data)?;
+                data.clone()
+            } else {
+                texture_bytes(&texture)?
+            };
+            fs::write(dir.join(format!("sample-{label}-{kind}.raw")), &bytes).unwrap();
+            results[kind] = json!("ok");
+        }
+        Ok(results)
     }
 }
 
@@ -596,6 +714,14 @@ fn profile_synthetic() -> Result<()> {
         assert_eq!((width, height), (1920, 1130), "client clamped");
     }
     let status = format!("sm9　コメント {count} 件");
+    if std::env::var_os("LAB_SURFACES").is_some() {
+        let mut modes = json!({});
+        for (name, managed) in [("software", false), ("manager", true)] {
+            modes[name] = surface_check(&mut p, &path, &dir, managed)
+                .unwrap_or_else(|e| json!({"error":format!("{:08x}",e.code().0)}));
+        }
+        fs::write(dir.join("surfaces.json"), modes.to_string()).unwrap();
+    }
     if std::env::var_os("LAB_FIXED_ONLY").is_some() {
         p.status = status;
         let metadata = json!({
