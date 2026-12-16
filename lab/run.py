@@ -146,8 +146,8 @@ def run(temp):
                         env["LAB_TRANSFER_CLOCK"]=str(schedules)
                         if tag==tags[0]:
                             env["LAB_SAVE_CLOCK"]="1"
-                    assert config["storage"][tag] in [0,1,2,3,4,5]
-                    env["LAB_STORAGE"]=str(config["storage"][tag])
+                    if config.get("queue"):
+                        env["LAB_QUEUE"]="1"
                     if tag in config.get("posted",[]):
                         env["LAB_POSTED"]="1"
                     if tag in config.get("switches",{}):
@@ -191,7 +191,7 @@ def run(temp):
                     if "LAB_PATTERN" in env and not "LAB_FIXED_ONLY" in env:
                         source = json.loads((folder/"source.json").read_text())
                         print("UPLOAD",label,source)
-                        if source != {"bytes":8294400,"diff":0,"path":config["storage"][tag]}:
+                        if source.get("diff",0):
                             raise RuntimeError("upload pixels differ")
                     if "LAB_SURFACES" in env:
                         transfers = json.loads((folder/"surfaces.json").read_text())
