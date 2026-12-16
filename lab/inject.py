@@ -88,6 +88,7 @@ def inject(root):
         count = '0'
         direct = ''
     if "VecDeque<FrameUpload>" in display_text:
+        patch("src/player/display.rs", ("let target = if pool.len() == 3 {", "let target = if pool.len() == crate::player::smoke::pool_size() {"))
         how = 'if self.upload.is_some() { "ring" } else { "fallback" }'
     elif "upload: Option<FrameUpload>" in display_text:
         how = 'if self.upload.is_some() { "dynamic" } else { "fallback" }'

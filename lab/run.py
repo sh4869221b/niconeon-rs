@@ -155,6 +155,12 @@ def run(temp):
                             env["LAB_RESUMES"]="1"
                     if "timer_probe_ms" in config:
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
+                        if tag in config.get("uncoalesced",[]):
+                            env["LAB_NO_COALESCE"]="1"
+                    if tag in config.get("pool", {}):
+                        n=config["pool"][tag]
+                        assert n in (2,3,4)
+                        env["LAB_POOL"]=str(n)
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
                     if tag in config.get("scoped", []):
