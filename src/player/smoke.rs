@@ -191,6 +191,10 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
         c.time_ms >= 1250 && p.status.contains("1 件")
     })?;
     let first = sample(&mut player, "playing")?;
+    assert_eq!(
+        player.caption_timer.is_some(),
+        unsafe { player.display.chain.GetDesc1()? }.BufferCount > 2
+    );
     assert!(first.pts >= 0 && first.caption_x.is_some());
     assert!(player.movie.as_ref().unwrap().video.has_active_audio());
     eprintln!("Media Engine reports an active audio stream");
@@ -199,6 +203,7 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     }
     until(&mut player, |_, c| c.paused)?;
     let paused = sample(&mut player, "pause")?;
+    assert!(player.caption_timer.is_none());
     let until_release = Instant::now() + Duration::from_millis(350);
     until(&mut player, |_, _| Instant::now() >= until_release)?;
     let held = sample(&mut player, "held")?;
@@ -237,6 +242,10 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     }
     until(&mut player, |_, c| !c.paused && c.time_ms >= held.ms + 800)?;
     let resumed = sample(&mut player, "resumed")?;
+    assert_eq!(
+        player.caption_timer.is_some(),
+        unsafe { player.display.chain.GetDesc1()? }.BufferCount > 2
+    );
     assert!(resumed.pts > held.pts && resumed.green.abs_diff(held.green) > 8);
     let motion = held.caption_x.unwrap() - resumed.caption_x.unwrap();
     let fraction = (resumed.ms - held.ms) as f32 / 4000.0;
@@ -246,6 +255,7 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     );
     until(&mut player, |_, c| c.time_ms >= 4350)?;
     assert!(sample(&mut player, "expired")?.caption_x.is_none());
+    assert!(player.caption_timer.is_none());
 
     until(&mut player, |_, clock| clock.ended)?;
     unsafe {
@@ -255,6 +265,10 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
         !c.ended && !c.paused && (1100..3000).contains(&c.time_ms)
     })?;
     let replay = sample(&mut player, "replay")?;
+    assert_eq!(
+        player.caption_timer.is_some(),
+        unsafe { player.display.chain.GetDesc1()? }.BufferCount > 2
+    );
     assert!(replay.pts < resumed.pts && replay.caption_x.is_some());
     assert_eq!(
         calls.load(Ordering::Relaxed),
@@ -276,6 +290,7 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     assert_eq!(player.status, Failure::NoId.message());
     assert_eq!(calls.load(Ordering::Relaxed), 4);
     assert!(sample(&mut player, "no-id")?.caption_x.is_none());
+    assert!(player.caption_timer.is_none());
 
     send_drop(hwnd, "offline [sm12].mp4")?;
     until(&mut player, |p, c| {

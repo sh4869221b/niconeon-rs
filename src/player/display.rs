@@ -66,6 +66,7 @@ pub struct Display {
     writer: IDWriteFactory,
     brush: ID2D1SolidColorBrush,
     size: (u32, u32),
+    spare_buffer: bool,
     frame: Option<ID2D1Bitmap1>,
     timeline: Timeline<IDWriteTextLayout>,
 }
@@ -77,19 +78,28 @@ impl Display {
         unsafe {
             let dxgi: IDXGIDevice = device.cast()?;
             let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-            let desc = DXGI_SWAP_CHAIN_DESC1 {
+            let mut desc = DXGI_SWAP_CHAIN_DESC1 {
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC {
                     Count: 1,
                     Quality: 0,
                 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
+                // Leave a buffer available for the moving overlay while DXGI
+                // and the desktop compositor are using the other two.
+                BufferCount: 3,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 AlphaMode: DXGI_ALPHA_MODE_IGNORE,
                 ..Default::default()
             };
-            let chain = factory.CreateSwapChainForHwnd(&device, window, &desc, None, None)?;
+            let create = |desc: &DXGI_SWAP_CHAIN_DESC1| {
+                factory.CreateSwapChainForHwnd(&device, window, desc, None, None)
+            };
+            // Keep the previous allocation as a fallback on constrained devices.
+            let chain = create(&desc).or_else(|_| {
+                desc.BufferCount = 2;
+                create(&desc)
+            })?;
             let _ = factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
             let d2d: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let context = d2d
@@ -104,6 +114,7 @@ impl Display {
                 writer,
                 brush,
                 size: (0, 0),
+                spare_buffer: desc.BufferCount > 2,
                 frame: None,
                 timeline: Timeline::new(Vec::new()),
             })
@@ -117,13 +128,23 @@ impl Display {
         unsafe {
             // DXGI requires all references to the old target to be released.
             self.context.SetTarget(None);
-            self.chain.ResizeBuffers(
-                0,
-                width,
-                height,
-                DXGI_FORMAT_UNKNOWN,
-                DXGI_SWAP_CHAIN_FLAG(0),
-            )?;
+            let resize = |count| {
+                self.chain.ResizeBuffers(
+                    count,
+                    width,
+                    height,
+                    DXGI_FORMAT_UNKNOWN,
+                    DXGI_SWAP_CHAIN_FLAG(0),
+                )
+            };
+            // Zero preserves the current count, including an earlier fallback.
+            if let Err(error) = resize(0) {
+                if !self.spare_buffer {
+                    return Err(error);
+                }
+                resize(2)?;
+                self.spare_buffer = false;
+            }
             let surface: IDXGISurface = self.chain.GetBuffer(0)?;
             let target = self.context.CreateBitmapFromDxgiSurface(
                 &surface,
@@ -148,6 +169,11 @@ impl Display {
     pub fn clear_movie(&mut self) {
         self.frame = None;
         self.set_comments(Vec::new());
+    }
+
+    pub(super) fn can_pace_captions(&self) -> bool {
+        // A two-buffer fallback keeps the old timer behavior as well.
+        self.spare_buffer && !self.timeline.visible.is_empty()
     }
 
     pub fn set_comments(&mut self, rows: Vec<Comment>) {
