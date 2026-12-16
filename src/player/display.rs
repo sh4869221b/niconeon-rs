@@ -16,7 +16,7 @@ use windows::Win32::{
     UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::GetClientRect},
 };
 use windows::core::{Interface, Result, w};
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 const INK: u32 = 0x0e111b;
 const PANEL: u32 = 0x171d2b;
@@ -359,38 +359,45 @@ impl Display {
         &self,
         context: &ID2D1DeviceContext,
         layout: &IDWriteTextLayout,
-        x: f32,
-        y: f32,
+        origin: Option<Vector2>,
         radius: f32,
     ) {
         unsafe {
-            for (dx, dy) in [(-radius, 0.0), (radius, 0.0), (0.0, -radius), (0.0, radius)] {
-                context.DrawTextLayout(
+            for (dx, dy, rgb) in [
+                (-radius, 0.0, 0),
+                (radius, 0.0, 0),
+                (0.0, -radius, 0),
+                (0.0, radius, 0),
+                (0.0, 0.0, 0xffffff),
+            ] {
+                let point = if let Some(p) = origin {
                     Vector2 {
-                        x: x + dx,
-                        y: y + dy,
-                    },
+                        x: p.x + dx,
+                        y: p.y + dy,
+                    }
+                } else {
+                    // Combine stroke translations with the moving origin before
+                    // applying glyph offsets. The last pass restores identity.
+                    context.SetTransform(&Matrix3x2::translation(dx, dy));
+                    Vector2::default()
+                };
+                context.DrawTextLayout(
+                    point,
                     layout,
-                    self.ink(0x000000),
+                    self.ink(rgb),
                     D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                 );
             }
-            context.DrawTextLayout(
-                Vector2 { x, y },
-                layout,
-                self.ink(0xffffff),
-                D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-            );
         }
     }
 
-    fn record_layout(&self, layout: &IDWriteTextLayout, radius: f32) -> Result<ID2D1CommandList> {
+    fn record_caption(&self, layout: &IDWriteTextLayout, radius: f32) -> Result<ID2D1CommandList> {
         unsafe {
             let recorder = self.recorder.as_ref().ok_or(E_FAIL)?;
             let commands = recorder.CreateCommandList()?;
             recorder.SetTarget(&commands);
             recorder.BeginDraw();
-            self.draw_layout(recorder, layout, 0.0, 0.0, radius);
+            self.draw_layout(recorder, layout, None, radius);
             let result = recorder.EndDraw(None, None);
             recorder.SetTarget(None);
             result?;
@@ -436,7 +443,7 @@ impl Display {
                 if let Some(commands) = line
                     .layout
                     .drawing
-                    .get_or_init(|| self.record_layout(&line.layout.text, radius).ok())
+                    .get_or_init(|| self.record_caption(&line.layout.text, radius).ok())
                 {
                     self.context.DrawImage(
                         commands,
@@ -446,7 +453,12 @@ impl Display {
                         D2D1_COMPOSITE_MODE_SOURCE_OVER,
                     );
                 } else {
-                    self.draw_layout(&self.context, &line.layout.text, x, y, radius);
+                    self.draw_layout(
+                        &self.context,
+                        &line.layout.text,
+                        Some(Vector2 { x, y }),
+                        radius,
+                    );
                 }
             }
             self.context.PopAxisAlignedClip();
