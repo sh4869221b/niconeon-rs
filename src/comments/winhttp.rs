@@ -45,8 +45,32 @@ fn wide(s: &str) -> Vec<u16> {
 }
 
 pub fn send(req: Request<'_>) -> Response {
+    exchange(req, Endpoint::Guest)
+}
+
+enum Endpoint {
+    Guest,
+    #[cfg(test)]
+    Loopback(u16),
+}
+
+fn exchange(req: Request<'_>, endpoint: Endpoint) -> Response {
     let started = Instant::now();
-    let host = wide(req.host);
+    let (host, port, flags, proxy) = match endpoint {
+        Endpoint::Guest => (
+            wide(req.host),
+            443,
+            WINHTTP_FLAG_SECURE,
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        ),
+        #[cfg(test)]
+        Endpoint::Loopback(port) => (
+            wide("127.0.0.1"),
+            port,
+            WINHTTP_OPEN_REQUEST_FLAGS(0),
+            WINHTTP_ACCESS_TYPE_NO_PROXY,
+        ),
+    };
     let path = wide(req.path);
     let mut headers = String::from(
         "Accept: application/json\r\nX-Frontend-Id: 6\r\nX-Frontend-Version: 0\r\nX-Niconico-Language: ja-jp\r\n",
@@ -65,13 +89,13 @@ pub fn send(req: Request<'_>) -> Response {
     unsafe {
         let session = Handle::take(WinHttpOpen(
             w!("niconeon-rs/0.1 (+https://github.com/sh4869221b/niconeon-rs)"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            proxy,
             None,
             None,
             0,
         ))?;
         WinHttpSetTimeouts(session.0, 5000, 5000, 5000, 8000).map_err(classify)?;
-        let connection = Handle::take(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), 443, 0))?;
+        let connection = Handle::take(WinHttpConnect(session.0, PCWSTR(host.as_ptr()), port, 0))?;
         let request = Handle::take(WinHttpOpenRequest(
             connection.0,
             verb,
@@ -79,7 +103,7 @@ pub fn send(req: Request<'_>) -> Response {
             None,
             None,
             null(),
-            WINHTTP_FLAG_SECURE,
+            flags,
         ))?;
         request.option(
             WINHTTP_OPTION_DISABLE_FEATURE,
@@ -163,3 +187,6 @@ fn public_guest_sm9() {
     eprintln!("{} comments", rows.len());
     assert!(!rows.is_empty());
 }
+
+#[cfg(test)]
+mod tests;

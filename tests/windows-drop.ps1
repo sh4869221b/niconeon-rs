@@ -41,7 +41,7 @@ public static class DropTest {
 
     public static void Space(IntPtr hwnd) {
         if (!PostMessageW(hwnd, 0x0100, (IntPtr)32, (IntPtr)1)) throw new Win32Exception();
-        if (!PostMessageW(hwnd, 0x0101, (IntPtr)32, (IntPtr)0xc0000001L)) throw new Win32Exception();
+        if (!PostMessageW(hwnd, 0x0101, (IntPtr)32, new IntPtr(0xC0000001L))) throw new Win32Exception();
     }
 }
 '@
