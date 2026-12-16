@@ -104,6 +104,7 @@ def run(temp):
             built[revision] = build(temp,tag,revision)
         progs[tag] = built[revision]
     proofs = {}
+    full_images = {}
     mismatches = []
     for rep in range(1, 1 + config["repeats"]):
         for scene in config["scenes"]:
@@ -121,6 +122,12 @@ def run(temp):
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
+                    if config.get("every", False):
+                        env["LAB_EVERY"]="1"
+                    if tag in config.get("audit",[]):
+                        env["LAB_AUDIT"]="1"
+                    if tag in config.get("anchor",[]):
+                        env["LAB_ANCHOR"]="1"
                     if tag in config.get("scoped", []):
                         env["LAB_SCOPED"]="1"
                         if rep==1 and scene in config.get("cycle",[]) and rate==1:
@@ -174,6 +181,14 @@ def run(temp):
                     if not config.get("fixed_only", False) and not all(x in summary for x in ("first", "replay")):
                         raise RuntimeError("missing playback data")
                     save(folder / "stats.json", summary)
+                    if "LAB_EVERY" in env:
+                        pix=json.loads((folder/"pixels.json").read_text())
+                        ref=full_images.setdefault((scene,rate),pix["hashes"])
+                        assert len(pix["hashes"])==len(ref)
+                        diff=[i for i,(a,b) in enumerate(zip(ref,pix["hashes"])) if a!=b]
+                        print("ALLPIXELS",label,len(ref),"cross",len(diff),"local",len(pix["diff"]))
+                        if diff or pix["diff"]:
+                            mismatches.append((label, {"diff":diff, "local":len(pix["diff"])}))
                     if "LAB_PROOF" in env:
                         extra = json.loads((folder / "post.json").read_text())
                         print("PATH", label, extra)
