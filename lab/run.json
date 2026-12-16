@@ -25,5 +25,6 @@
     "after"
   ],
   "verify_live": true,
-  "cross_clock": true
+  "cross_clock": true,
+  "large": true
 }
