@@ -110,7 +110,6 @@ impl IDWriteTextRenderer_Impl for Collector_Impl {
             || n > 65535
             || run.glyphIndices.is_null()
             || run.glyphAdvances.is_null()
-            || run.glyphOffsets.is_null()
         {
             return Err(E_NOTIMPL.into());
         }
@@ -125,7 +124,12 @@ impl IDWriteTextRenderer_Impl for Collector_Impl {
             level: run.bidiLevel,
             indices: unsafe { std::slice::from_raw_parts(run.glyphIndices, n) }.into(),
             advances: unsafe { std::slice::from_raw_parts(run.glyphAdvances, n) }.into(),
-            offsets: unsafe { std::slice::from_raw_parts(run.glyphOffsets, n) }.into(),
+            offsets: if run.glyphOffsets.is_null() {
+                // An unpositioned run has no per-glyph displacements.
+                vec![DWRITE_GLYPH_OFFSET::default(); n].into_boxed_slice()
+            } else {
+                unsafe { std::slice::from_raw_parts(run.glyphOffsets, n) }.into()
+            },
         });
         Ok(())
     }
