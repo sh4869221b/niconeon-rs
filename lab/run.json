@@ -1,62 +1,28 @@
 {
   "variants": {
-    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "transform": "04a4c7de5deeb31f959089f71c71731941453e3c"
+    "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
+    "period": "c018959d8825f0167e7db65828b864b2f624aa09",
+    "deadline": "8abf9a4648df972a4943cd13bff472e38a3de86e"
   },
-  "repeats": 2,
+  "repeats": 3,
   "scenes": [
-    "varied1_1080",
-    "varied8_1080",
-    "varied16_1080",
-    "varied24_1080",
-    "varied32_1080",
-    "varied48_1080",
-    "varied64_1080",
-    "varied96_1080",
-    "varied128_1080",
-    "copy128_1080",
-    "mixed128_1080",
-    "regular128_1080",
-    "varied32_540",
-    "varied32_720",
-    "varied32_900",
-    "varied128_540",
-    "varied128_720",
-    "varied128_900",
-    "regular128_540",
-    "regular128_720",
-    "regular128_900"
+    "dense",
+    "normal",
+    "burst"
   ],
   "rates": [
+    2,
     1
   ],
   "proof": true,
-  "views": {
-    "varied1_1080": "1920x1130",
-    "varied8_1080": "1920x1130",
-    "varied16_1080": "1920x1130",
-    "varied24_1080": "1920x1130",
-    "varied32_1080": "1920x1130",
-    "varied48_1080": "1920x1130",
-    "varied64_1080": "1920x1130",
-    "varied96_1080": "1920x1130",
-    "varied128_1080": "1920x1130",
-    "copy128_1080": "1920x1130",
-    "mixed128_1080": "1920x1130",
-    "regular128_1080": "1920x1130",
-    "varied32_540": "960x590",
-    "varied32_720": "1280x770",
-    "varied32_900": "1600x950",
-    "varied128_540": "960x590",
-    "varied128_720": "1280x770",
-    "varied128_900": "1600x950",
-    "regular128_540": "960x590",
-    "regular128_720": "1280x770",
-    "regular128_900": "1600x950"
-  },
-  "fixed_only": true,
-  "overlay_only": true,
-  "recorded": [
-    "transform"
-  ]
+  "verify_live": true,
+  "balanced_order": true,
+  "scoped": [
+    "period",
+    "deadline"
+  ],
+  "cycle": [
+    "normal"
+  ],
+  "large": true
 }
