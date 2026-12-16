@@ -871,7 +871,14 @@ fn profile_synthetic() -> Result<()> {
     if let Ok(ms) = std::env::var("LAB_TIMER_MS") {
         let ms: u32 = ms.parse().unwrap();
         assert!((10..=16).contains(&ms));
-        assert_ne!(unsafe { SetTimer(Some(p.window), 1, ms, None) }, 0);
+        let timer = unsafe {
+            if std::env::var_os("LAB_NO_COALESCE").is_some() {
+                SetCoalescableTimer(Some(p.window), 1, ms, None, TIMERV_NO_COALESCING)
+            } else {
+                SetTimer(Some(p.window), 1, ms, None)
+            }
+        };
+        assert_eq!(timer, 1);
     }
     let init_ns = start.elapsed().as_nanos() as u64;
     let requested: Option<(i32, i32)> = std::env::var("LAB_VIEW")

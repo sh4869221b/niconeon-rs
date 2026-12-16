@@ -1,16 +1,15 @@
 {
   "variants": {
-    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "bar": "e51f19e66cde8c0e47c4972c00f393e637d3f8a4"
+    "current": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "direct": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "earlier": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "earlydirect": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
   },
   "repeats": 4,
   "scenes": [
     "normal_540",
     "dense_1080",
-    "normal_1080",
-    "dense_540",
-    "burst_1080",
-    "burst_540"
+    "normal_1080"
   ],
   "rates": [
     1
@@ -19,20 +18,30 @@
   "views": {
     "normal_540": "960x590",
     "dense_1080": "1920x1130",
-    "normal_1080": "1920x1130",
-    "dense_540": "960x590",
-    "burst_1080": "1920x1130",
-    "burst_540": "960x590"
+    "normal_1080": "1920x1130"
   },
-  "posted": [
-    "joint",
-    "bar"
-  ],
-  "scoped": [
-    "joint",
-    "bar"
-  ],
   "verify_live": true,
   "balanced_order": true,
-  "clip": "clock1080"
+  "posted": [
+    "current",
+    "direct",
+    "earlier",
+    "earlydirect"
+  ],
+  "scoped": [
+    "current",
+    "direct",
+    "earlier",
+    "earlydirect"
+  ],
+  "timer_probe_ms": {
+    "current": 16,
+    "direct": 16,
+    "earlier": 15,
+    "earlydirect": 15
+  },
+  "uncoalesced": [
+    "direct",
+    "earlydirect"
+  ]
 }
