@@ -331,6 +331,13 @@ impl Display {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(super) fn control_layouts(&self) -> [IDWriteTextLayout; 3] {
+        self.controls
+            .each_ref()
+            .map(|label| label.as_ref().unwrap().layout.clone())
+    }
+
     fn welcome(&self, w: f32, h: f32, s: f32, notice: &str) -> Result<()> {
         let (x, y) = (w * 0.5, h * 0.5);
         let box_at =

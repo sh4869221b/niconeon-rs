@@ -191,6 +191,7 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
         c.time_ms >= 1250 && p.status.contains("1 件")
     })?;
     let first = sample(&mut player, "playing")?;
+    let playing = player.display.control_layouts();
     assert_eq!(
         player.caption_timer.is_some(),
         unsafe { player.display.chain.GetDesc1()? }.BufferCount > 2
@@ -203,11 +204,15 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     }
     until(&mut player, |_, c| c.paused)?;
     let paused = sample(&mut player, "pause")?;
+    let paused_labels = player.display.control_layouts();
+    assert_ne!(playing[0], paused_labels[0]); // play icon replaces pause
+    assert_eq!(playing[2], paused_labels[2]); // same comment status
     assert!(player.caption_timer.is_none());
     let until_release = Instant::now() + Duration::from_millis(350);
     until(&mut player, |_, _| Instant::now() >= until_release)?;
     let held = sample(&mut player, "held")?;
     assert_eq!(held.ms, paused.ms);
+    assert_eq!(player.display.control_layouts(), paused_labels);
     assert_eq!(held.caption_x, paused.caption_x);
     assert_eq!(held.green, paused.green);
     // Resize the swap chain while paused. The last video frame must survive.
@@ -224,6 +229,8 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     }
     let resized = sample(&mut player, "resized")?;
     assert_eq!(resized.ms, held.ms);
+    // A different status box width requires a new right-aligned layout.
+    assert_ne!(player.display.control_layouts()[2], paused_labels[2]);
     assert!(resized.caption_x.is_some());
     assert!(resized.green.abs_diff(held.green) <= 1);
     unsafe {
@@ -255,6 +262,9 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     );
     until(&mut player, |_, c| c.time_ms >= 4350)?;
     assert!(sample(&mut player, "expired")?.caption_x.is_none());
+    let later = player.display.control_layouts();
+    assert_ne!(later[0], paused_labels[0]);
+    assert_ne!(later[1], paused_labels[1]); // elapsed seconds changed
     assert!(player.caption_timer.is_none());
 
     until(&mut player, |_, clock| clock.ended)?;
