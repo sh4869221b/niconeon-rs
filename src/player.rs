@@ -272,16 +272,40 @@ impl Player {
         Ok(true)
     }
 
-    fn step(&mut self) -> Result<bool> {
+    fn wait_for_input(&self) -> Result<Option<MSG>> {
         let mut msg = MSG::default();
         unsafe {
-            match GetMessageW(&mut msg, None, 0, 0).0 {
-                -1 => return Err(Error::from_thread()),
-                0 => return Ok(false),
-                _ => {}
+            if let Some(ready) = &self.display.frame_ready
+                && self.last_clock.is_some_and(|c| !c.paused && !c.ended)
+                && self.movie.as_ref().is_some_and(|m| m.video.pts.is_some())
+                && !IsIconic(self.window).as_bool()
+                && MsgWaitForMultipleObjectsEx(
+                    Some(&[**ready]),
+                    100,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                ) != WAIT_FAILED
+            {
+                return Ok(PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE)
+                    .as_bool()
+                    .then_some(msg));
             }
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            if GetMessageW(&mut msg, None, 0, 0).0 == -1 {
+                return Err(Error::from_thread());
+            }
+        }
+        Ok(Some(msg))
+    }
+
+    fn step(&mut self) -> Result<bool> {
+        if let Some(msg) = self.wait_for_input()? {
+            if msg.message == WM_QUIT {
+                return Ok(false);
+            }
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
         if self.render()? {
             self.display.present()?;

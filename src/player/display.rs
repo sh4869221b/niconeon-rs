@@ -3,7 +3,7 @@
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
 use windows::Win32::{
-    Foundation::{E_FAIL, HMODULE, HWND, RECT},
+    Foundation::{E_FAIL, HANDLE, HMODULE, HWND, RECT},
     Graphics::{
         Direct2D::{Common::*, *},
         Direct3D::*,
@@ -14,7 +14,7 @@ use windows::Win32::{
     },
     UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::GetClientRect},
 };
-use windows::core::{Interface, Result, w};
+use windows::core::{Interface, Owned, Result, w};
 use windows_numerics::Vector2;
 
 const INK: u32 = 0x0e111b;
@@ -61,6 +61,8 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
 }
 
 pub struct Display {
+    pub(super) frame_ready: Option<Owned<HANDLE>>,
+    flags: DXGI_SWAP_CHAIN_FLAG,
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
     writer: IDWriteFactory,
@@ -77,7 +79,8 @@ impl Display {
         unsafe {
             let dxgi: IDXGIDevice = device.cast()?;
             let factory: IDXGIFactory2 = dxgi.GetAdapter()?.GetParent()?;
-            let desc = DXGI_SWAP_CHAIN_DESC1 {
+            let mut desc = DXGI_SWAP_CHAIN_DESC1 {
+                Flags: DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT.0 as u32,
                 Format: DXGI_FORMAT_B8G8R8A8_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC {
                     Count: 1,
@@ -89,7 +92,22 @@ impl Display {
                 AlphaMode: DXGI_ALPHA_MODE_IGNORE,
                 ..Default::default()
             };
-            let chain = factory.CreateSwapChainForHwnd(&device, window, &desc, None, None)?;
+            let chain = factory
+                .CreateSwapChainForHwnd(&device, window, &desc, None, None)
+                .or_else(|_| {
+                    desc.Flags = 0;
+                    factory.CreateSwapChainForHwnd(&device, window, &desc, None, None)
+                })?;
+            let flags = DXGI_SWAP_CHAIN_FLAG(desc.Flags as i32);
+            let frame_ready = if desc.Flags == 0 {
+                None
+            } else {
+                chain.cast::<IDXGISwapChain2>().ok().and_then(|c| {
+                    c.SetMaximumFrameLatency(1).ok()?;
+                    let handle = c.GetFrameLatencyWaitableObject();
+                    (!handle.is_invalid()).then(|| Owned::new(handle))
+                })
+            };
             let _ = factory.MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER);
             let d2d: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let context = d2d
@@ -99,6 +117,8 @@ impl Display {
             let writer = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let brush = context.CreateSolidColorBrush(&color(PAPER), None)?;
             Ok(Self {
+                frame_ready,
+                flags,
                 chain,
                 context,
                 writer,
@@ -117,13 +137,8 @@ impl Display {
         unsafe {
             // DXGI requires all references to the old target to be released.
             self.context.SetTarget(None);
-            self.chain.ResizeBuffers(
-                0,
-                width,
-                height,
-                DXGI_FORMAT_UNKNOWN,
-                DXGI_SWAP_CHAIN_FLAG(0),
-            )?;
+            self.chain
+                .ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, self.flags)?;
             let surface: IDXGISurface = self.chain.GetBuffer(0)?;
             let target = self.context.CreateBitmapFromDxgiSurface(
                 &surface,
