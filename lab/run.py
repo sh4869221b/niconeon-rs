@@ -146,8 +146,6 @@ def run(temp):
                         env["LAB_TRANSFER_CLOCK"]=str(schedules)
                         if tag==tags[0]:
                             env["LAB_SAVE_CLOCK"]="1"
-                    if config.get("queue"):
-                        env["LAB_QUEUE"]="1"
                     if tag in config.get("posted",[]):
                         env["LAB_POSTED"]="1"
                     if tag in config.get("switches",{}):
