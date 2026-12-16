@@ -371,6 +371,12 @@ fn profile_synthetic() -> Result<()> {
     }
     assert!(p.render()?);
     p.display.present()?;
+    // A separate diagnostic can vary only WM_TIMER on the same binary.
+    if let Ok(ms) = std::env::var("LAB_TIMER_MS") {
+        let ms: u32 = ms.parse().unwrap();
+        assert!((10..=16).contains(&ms));
+        assert_ne!(unsafe { SetTimer(Some(p.window), 1, ms, None) }, 0);
+    }
     let init_ns = start.elapsed().as_nanos() as u64;
     let (adapter, width, height) = unsafe {
         let back: ID3D11Texture2D = p.display.chain.GetBuffer(0)?;

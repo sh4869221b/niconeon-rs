@@ -97,7 +97,11 @@ def run(temp):
             "lab":process("git","rev-parse","HEAD",capture=True)}
     save(OUT / "config.json", host)
     print(json.dumps(host))
-    progs = {tag:build(temp,tag,sha) for tag,sha in variants.items()}
+    built, progs = {}, {}
+    for tag, revision in variants.items():
+        if revision not in built:
+            built[revision] = build(temp,tag,revision)
+        progs[tag] = built[revision]
     proofs = {}
     mismatches = []
     for rep in range(1, 1 + config["repeats"]):
@@ -112,6 +116,8 @@ def run(temp):
                     folder.mkdir()
                     env = dict(os.environ, LAB_DIR=str(folder), LAB_CLIP=str(CLIP),
                                LAB_RATE=str(rate), LAB_SCENE=scene)
+                    if "timer_probe_ms" in config:
+                        env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if rep == 1 and config.get("proof", True):
                         env["LAB_PROOF"] = "1"
                     print("START", label)

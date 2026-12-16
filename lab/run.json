@@ -1,17 +1,20 @@
 {
   "variants": {
-    "base": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b",
-    "gate": "a3fd781d552661d015437c91e538ce8c2fa61b41"
+    "ms16": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b",
+    "ms15": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b"
   },
-  "repeats": 4,
+  "repeats": 3,
   "scenes": [
     "dense",
-    "burst",
     "normal"
   ],
   "rates": [
     2,
     1
   ],
-  "proof": true
+  "proof": false,
+  "timer_probe_ms": {
+    "ms16": 16,
+    "ms15": 15
+  }
 }
