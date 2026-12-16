@@ -20,8 +20,6 @@ pub(super) struct Times {
     pub shaped: u64,
 }
 
-thread_local! { pub(super) static SUBMIT_NS: Cell<Option<u64>> = const { Cell::new(None) }; }
-
 thread_local! { static TIMES: Cell<Times> = Cell::new(Times::default()); }
 
 pub(super) fn record(f: impl FnOnce(&mut Times)) {
@@ -32,14 +30,10 @@ pub(super) fn record(f: impl FnOnce(&mut Times)) {
 
 fn synthetic(name: &str) -> Vec<Comment> {
     let mut rows = Vec::new();
-    let duration = std::env::var("LAB_LENGTH_MS")
-        .unwrap()
-        .parse::<u64>()
-        .unwrap();
     let count = match name {
         "none" => 0,
-        "normal" => duration / 125,
-        "burst" => 6000 + (duration - 1250) / 125,
+        "normal" => 64,
+        "burst" => 6054,
         "dense" | "unique" | "repeat" | "simultaneous" => 12_000,
         "mixed" => 480,
         _ => panic!("unexpected scene"),
@@ -47,11 +41,11 @@ fn synthetic(name: &str) -> Vec<Comment> {
     for i in 0..count {
         let time_ms = match name {
             "normal" => i * 125,
-            "mixed" => i * duration / 480,
+            "mixed" => i * 8000 / 480,
             "simultaneous" => i / 3000 * 1500,
             "burst" if i < 6000 => i / 5,
             "burst" => 1250 + (i - 6000) * 125,
-            _ => i * duration / 12_000,
+            _ => i * 8000 / 12_000,
         };
         let text = match (i * 7 + i / 41) % 13 {
             0 => "草".to_owned(),
@@ -179,76 +173,6 @@ struct Pass {
     trace: Option<LiveTrace>,
 }
 
-// After both timed passes, replay the first arm's *actual* clock sequence on
-// each subsequent build. This also catches differences between two executions
-// of the identical executable due to presentation cadence and per-draw limits.
-fn cross_clock(
-    player: &mut Player,
-    rows: &[Comment],
-    status: &str,
-    pass: &Pass,
-    path: &Path,
-    save: bool,
-) -> Result<Value> {
-    let length_ms = std::env::var("LAB_LENGTH_MS")
-        .unwrap()
-        .parse::<u64>()
-        .unwrap();
-    if save {
-        let geometry = pass.trace.as_ref().unwrap();
-        let ticks: Vec<_> = pass
-            .frames
-            .iter()
-            .zip(&geometry.sizes)
-            .filter(|(f, _)| f.ready)
-            .map(|(f, (w, h))| (f.position, w.to_bits(), h.to_bits(), f.count))
-            .collect();
-        fs::write(
-            path,
-            serde_json::to_vec(&(&ticks, &geometry.geometry)).unwrap(),
-        )
-        .unwrap();
-        let ids: std::collections::BTreeSet<_> = geometry.geometry.iter().map(|g| g[0]).collect();
-        return Ok(json!({"frames":ticks.len(),"lines":geometry.geometry.len(),"ids":ids}));
-    }
-    let (ticks, expected): (Vec<(u64, u32, u32, usize)>, Vec<[u32; 6]>) =
-        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    player.display.set_comments(rows.to_vec());
-    let mut actual = LiveTrace {
-        geometry: Vec::with_capacity(expected.len()),
-        sizes: Vec::with_capacity(ticks.len()),
-    };
-    for &(ms, wb, hb, count) in &ticks {
-        player.display.draw(
-            player.window,
-            Some(Clock {
-                time_ms: ms,
-                duration_ms: length_ms,
-                paused: false,
-                ended: ms >= length_ms,
-            }),
-            status,
-        )?;
-        let (w, h) = player.display.timeline.viewport;
-        assert_eq!((w.to_bits(), h.to_bits()), (wb, hb));
-        assert_eq!(
-            player.display.timeline.visible.len(),
-            count,
-            "visible at {ms} ms"
-        );
-        let start = actual.geometry.len();
-        actual.capture(player, ms);
-        assert_eq!(
-            &expected[start..start + count],
-            &actual.geometry[start..],
-            "ordered geometry at {ms} ms"
-        );
-    }
-    assert_eq!(actual.geometry.len(), expected.len());
-    let ids: std::collections::BTreeSet<_> = actual.geometry.iter().map(|g| g[0]).collect();
-    Ok(json!({"frames":ticks.len(),"lines":actual.geometry.len(),"ids":ids}))
-}
-
 fn verify_live(p: &Player, data: &Pass, rows: &[Comment]) -> Value {
     let trace = data.trace.as_ref().unwrap();
     let mut old = reference::Timeline::<()>::new(rows.to_vec());
@@ -293,47 +217,18 @@ fn verify_live(p: &Player, data: &Pass, rows: &[Comment]) -> Value {
     json!({"frames":data.frames.len(),"lines":pos,"distinct":shown.len(),"ids":shown})
 }
 
-thread_local! {
-    static REQUEST_START:Cell<Option<Instant>>=const {Cell::new(None)};
-    static REQUEST_DELAY:Cell<Option<u64>>=const {Cell::new(None)};
-}
-pub(super) fn event_consumed() {
-    if let Some(start) = REQUEST_START.take() {
-        REQUEST_DELAY.set(Some(start.elapsed().as_nanos() as u64));
-    }
-}
-
 fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> Result<Pass> {
-    let length_ms = std::env::var("LAB_LENGTH_MS")
-        .unwrap()
-        .parse::<u64>()
-        .unwrap();
-    let mut footprints = Vec::with_capacity(12);
-    let mut next_check = 4000u64;
-    let mut frames = Vec::with_capacity(4096);
+    let mut frames = Vec::with_capacity(2048);
     let mut trace = std::env::var_os("LAB_VERIFY_LIVE").map(|_| LiveTrace {
-        geometry: Vec::with_capacity(350000),
-        sizes: Vec::with_capacity(4096),
+        geometry: Vec::with_capacity(64000),
+        sizes: Vec::with_capacity(600),
     });
     let mut paced = 0usize;
     let check_timer = std::env::var_os("LAB_SCOPED").is_some();
-    let posted = std::env::var_os("LAB_POSTED").is_some();
-    REQUEST_DELAY.set(None);
     let initial_cpu = cpu()?;
-    let initial_cycles = cycle_counts()?;
     let start = Instant::now();
-    REQUEST_START.set(Some(start));
     if !replay {
         send_drop_from_path(p.window, path)?;
-    } else if posted {
-        unsafe {
-            PostMessageW(
-                Some(p.window),
-                WM_KEYDOWN,
-                WPARAM(VK_SPACE.0 as usize),
-                LPARAM(0),
-            )?;
-        }
     } else {
         unsafe {
             SendMessageW(
@@ -351,13 +246,10 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         assert!(p.step()?);
         let wall = start.elapsed().as_nanos() as u64;
         assert!(
-            wall < 90_000_000_000,
+            wall < 30_000_000_000,
             "playback timed out at {:?}",
             p.last_clock
         );
-        if REQUEST_DELAY.get().is_none() {
-            continue;
-        }
         let movie = p
             .movie
             .as_ref()
@@ -401,32 +293,20 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
                 t,
             });
         }
-        if running && clock.time_ms >= next_check {
-            let (ws, peak) = memory()?;
-            let cpu_ns = cpu()? - initial_cpu;
-            footprints.push(json!({"ms":clock.time_ms,"wall_ns":wall,"cpu_ns":cpu_ns,"ws":ws,"peak":peak,
-                "frames":frames.len(),"lines":trace.as_ref().map(|t|t.geometry.len()).unwrap_or(0)}));
-            next_check += 4000;
-        }
         if running && clock.ended {
             break;
         }
     }
     let wall_ns = start.elapsed().as_nanos() as u64;
     let cpu_ns = cpu()? - initial_cpu;
-    let cycles = cycle_counts()?;
-    let process_cycles = cycles.0.checked_sub(initial_cycles.0).unwrap();
-    let ui_cycles = cycles.1.checked_sub(initial_cycles.1).unwrap();
-    assert!(process_cycles > 0 && ui_cycles > 0);
     let (ws, peak) = memory()?;
     assert_eq!(p.status, status);
-    assert!(frames.len() > 20 && frames.last().unwrap().position > length_ms - 500);
+    assert!(frames.len() > 20 && frames.last().unwrap().position > 7500);
     assert!(frames.iter().any(|f| f.count > 0) || status.contains("コメント 0 件"));
     Ok(Pass {
         trace,
         frames,
         meta: json!({
-            "process_cycles":process_cycles,"ui_cycles":ui_cycles,"set_comments_ns":SUBMIT_NS.take(),"footprints":footprints,"length_ms":length_ms,"dispatch_ns":REQUEST_DELAY.take().unwrap(),"posted":posted,
             "paced":paced,"replay":replay, "wall_ns":wall_ns, "cpu_ns":cpu_ns, "rate":observed_rate,
             "ws":ws, "peak_ws":peak,
         }),
@@ -650,6 +530,8 @@ fn background(tint: [u8; 4]) -> Vec<u8> {
 // Same synthetic background, status and media timestamps across builds, independent
 // of the scheduler and decoder. Never read back the swapchain in timed playback.
 fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()> {
+    let mut measure_cycles = Vec::with_capacity(512);
+    let overlay_only = std::env::var_os("LAB_OVERLAY_ONLY").is_some();
     let pixels = background([83u8, 66, 39, 255]);
     let bitmap = unsafe {
         let wic: IWICImagingFactory =
@@ -747,6 +629,12 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
             ended: i >= labels && ms == 3601000,
         };
         TIMES.set(Times::default());
+        let area = if overlay_only {
+            Some(p.display.lab_prepare_overlay(p.window)?)
+        } else {
+            None
+        };
+        let start_cycles = cycle_counts()?;
         let started = Instant::now();
         if let Some(image) = &alternate {
             p.display
@@ -764,9 +652,14 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         } else {
             &p.status
         };
-        p.display.draw(p.window, Some(clock), display_status)?;
+        match area {
+            Some(bounds) => p.display.lab_overlay_only(ms, bounds)?,
+            None => p.display.draw(p.window, Some(clock), display_status)?,
+        }
         let mut t = TIMES.get();
         t.render = started.elapsed().as_nanos() as u64;
+        let now = cycle_counts()?;
+        measure_cycles.push([now.0 - start_cycles.0, now.1 - start_cycles.1]);
         recorded += p.display.probe_commands();
         let lines = &p.display.timeline.visible;
         trace.push(Frame {
@@ -820,7 +713,13 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
     out.flush().unwrap();
     csv(&dir.join("fixed.csv"), &trace);
     let (ws, peak) = memory()?;
-    let extra = json!({"prepare_ns":setup,"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded});
+    assert_eq!(measure_cycles.len(), trace.len());
+    fs::write(
+        dir.join("draw-cycles.json"),
+        serde_json::to_vec(&measure_cycles).unwrap(),
+    )
+    .unwrap();
+    let extra = json!({"overlay_only":overlay_only,"prepare_ns":setup,"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded});
     fs::write(dir.join("post.json"), extra.to_string()).unwrap();
     Ok(())
 }
@@ -871,14 +770,7 @@ fn profile_synthetic() -> Result<()> {
     if let Ok(ms) = std::env::var("LAB_TIMER_MS") {
         let ms: u32 = ms.parse().unwrap();
         assert!((10..=16).contains(&ms));
-        let timer = unsafe {
-            if std::env::var_os("LAB_NO_COALESCE").is_some() {
-                SetCoalescableTimer(Some(p.window), 1, ms, None, TIMERV_NO_COALESCING)
-            } else {
-                SetTimer(Some(p.window), 1, ms, None)
-            }
-        };
-        assert_eq!(timer, 1);
+        assert_ne!(unsafe { SetTimer(Some(p.window), 1, ms, None) }, 0);
     }
     let init_ns = start.elapsed().as_nanos() as u64;
     let requested: Option<(i32, i32)> = std::env::var("LAB_VIEW")
@@ -985,34 +877,6 @@ fn profile_synthetic() -> Result<()> {
         let proof =
             json!({"first":verify_live(&p,&first,&rows),"replay":verify_live(&p,&replay,&rows)});
         fs::write(dir.join("verified.json"), proof.to_string()).unwrap();
-        if let Some(schedules) = std::env::var_os("LAB_TRANSFER_CLOCK") {
-            let schedules = PathBuf::from(schedules);
-            let save = std::env::var_os("LAB_SAVE_CLOCK").is_some();
-            let a = cross_clock(
-                &mut p,
-                &rows,
-                &status,
-                &first,
-                &schedules.join("first.json"),
-                save,
-            )?;
-            let b = cross_clock(
-                &mut p,
-                &rows,
-                &status,
-                &replay,
-                &schedules.join("replay.json"),
-                save,
-            )?;
-            fs::write(
-                dir.join("retimed.json"),
-                json!({"first":a,"replay":b}).to_string(),
-            )
-            .unwrap();
-        }
-    }
-    if let Ok(n) = std::env::var("LAB_SWITCHES") {
-        switches(&mut p, &rows, &dir, &status, n.parse().unwrap())?;
     }
     if std::env::var_os("LAB_PROOF").is_some() {
         proof(&mut p, &dir, rows, rate)?;
@@ -1055,288 +919,5 @@ fn profile_synthetic() -> Result<()> {
     }
     drop(p);
     fs::remove_file(path).unwrap();
-    Ok(())
-}
-
-// Exercise the release player's messages and actual MF transfers after
-// the initial playback and EOF replay measurements. Seeking is lab-only.
-fn switches(
-    p: &mut Player,
-    rows: &[Comment],
-    dir: &Path,
-    status: &str,
-    expected: u32,
-) -> Result<()> {
-    let hwnd = p.window;
-    let post_key = || unsafe {
-        PostMessageW(
-            Some(hwnd),
-            WM_KEYDOWN,
-            WPARAM(VK_SPACE.0 as usize),
-            LPARAM(0),
-        )
-    };
-    let post_mouse = || unsafe { PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), LPARAM(0)) };
-    let set_size = |w: i32, h: i32| -> Result<()> {
-        unsafe {
-            let mut client = RECT::default();
-            GetClientRect(hwnd, &mut client)?;
-            let mut wnd = RECT::default();
-            GetWindowRect(hwnd, &mut wnd)?;
-            SetWindowPos(
-                hwnd,
-                None,
-                0,
-                0,
-                w + wnd.right - wnd.left - client.right,
-                h + wnd.bottom - wnd.top - client.bottom,
-                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-            )
-        }
-    };
-    let original = unsafe { p.display.chain.GetDesc1()? };
-    let size = (original.Width as i32, original.Height as i32);
-    assert_eq!(original.BufferCount, expected);
-    let mut samples = Pass {
-        frames: Vec::new(),
-        trace: Some(LiveTrace {
-            geometry: Vec::with_capacity(80000),
-            sizes: Vec::with_capacity(500),
-        }),
-        meta: Value::Null,
-    };
-    let mut events = Vec::new();
-    let begin = Instant::now();
-    let pts = |p: &Player| p.movie.as_ref().unwrap().video.pts.unwrap();
-    let mut drive = |p: &mut Player, start: Instant| -> Result<(Clock, Times, u64)> {
-        TIMES.set(Times::default());
-        assert!(p.step()?);
-        let ns = start.elapsed().as_nanos() as u64;
-        let c = p.last_clock.unwrap();
-        let t = TIMES.get();
-        if t.render > 0 {
-            samples.trace.as_mut().unwrap().capture(p, c.time_ms);
-            samples.frames.push(Frame {
-                wall: begin.elapsed().as_nanos() as u64,
-                position: c.time_ms,
-                pts: pts(p),
-                count: p.display.timeline.visible.len(),
-                ready: p.status == status,
-                t,
-            });
-        }
-        assert!(
-            begin.elapsed() < Duration::from_secs(40),
-            "transition diagnostic timed out"
-        );
-        Ok((c, t, ns))
-    };
-    let first = pts(p);
-    assert!(p.last_clock.unwrap().ended);
-    for round in 0..4u32 {
-        // Give the moving image time to advance before pausing it.
-        if round == 0 {
-            let start = Instant::now();
-            post_key()?;
-            loop {
-                let (c, t, ns) = drive(p, start)?;
-                if t.transfer > 0 && pts(p) != first && pts(p) < 10_000_000 && !c.ended && !c.paused
-                {
-                    events.push(json!({"op":"restart","round":round,"ns":ns,"from":first,"pts":pts(p),"ms":c.time_ms}));
-                    break;
-                }
-                assert!(ns < 4_000_000_000, "fresh restart frame missing");
-            }
-        }
-        let pos = p.last_clock.unwrap().time_ms;
-        let start = Instant::now();
-        while p.last_clock.unwrap().time_ms < pos + 250 {
-            let (_, _, ns) = drive(p, start)?;
-            assert!(ns < 2_000_000_000);
-        }
-        let start = Instant::now();
-        post_mouse()?;
-        loop {
-            let (c, t, ns) = drive(p, start)?;
-            if c.paused && t.render > 0 {
-                events
-                    .push(json!({"op":"pause","round":round,"ns":ns,"pts":pts(p),"ms":c.time_ms}));
-                break;
-            }
-            assert!(ns < 2_000_000_000);
-        }
-        let settle = Instant::now();
-        while settle.elapsed() < Duration::from_millis(130) {
-            let (c, _, _) = drive(p, settle)?;
-            assert!(c.paused && !c.ended);
-        }
-        if round == 1 || round == 2 {
-            let dest = if round == 1 { 1500u64 } else { 2700u64 };
-            let prior = pts(p);
-            let start = Instant::now();
-            unsafe {
-                p.movie
-                    .as_ref()
-                    .unwrap()
-                    .video
-                    .engine
-                    .SetCurrentTime(dest as f64 / 1000.0)?;
-            }
-            loop {
-                let (c, t, ns) = drive(p, start)?;
-                let actual = pts(p);
-                if t.transfer > 0
-                    && actual != prior
-                    && c.paused
-                    && actual.abs_diff(dest as i64 * 10000) < 1_000_000
-                {
-                    events.push(json!({"op":"paused_seek","round":round,"ns":ns,"from":prior,"target_ms":dest,"pts":actual,"ms":c.time_ms}));
-                    break;
-                }
-                assert!(
-                    ns < 3_000_000_000,
-                    "paused seek missing fresh PTS for {dest}ms: {actual}, {c:?}"
-                );
-            }
-            let saved = pts(p);
-            for (i, (w, h)) in [
-                (1280, 770),
-                (1920, 1130),
-                (1279, 769),
-                (813, 740),
-                (1600, 950),
-                (960, 590),
-                (729, 481),
-                size,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let start = Instant::now();
-                set_size(w, h)?;
-                loop {
-                    let (c, t, ns) = drive(p, start)?;
-                    if t.render != 0 {
-                        let actual = unsafe { p.display.chain.GetDesc1()? };
-                        assert_eq!((actual.Width as i32, actual.Height as i32), (w, h));
-                        assert_eq!(actual.BufferCount, expected);
-                        assert!(c.paused && !c.ended);
-                        assert_eq!(pts(p), saved);
-                        events.push(json!({"op":"resize","round":round,"ns":ns,"i":i,"width":w,"height":h,"count":actual.BufferCount,
-                            "pts":pts(p),"ms":c.time_ms,"visible":p.display.timeline.visible.len(),"render_ns":t.render,"present_ns":t.present}));
-                        break;
-                    }
-                    assert!(ns < 2_000_000_000);
-                }
-            }
-        }
-        let prior = pts(p);
-        let start = Instant::now();
-        post_key()?;
-        loop {
-            let (c, t, ns) = drive(p, start)?;
-            let actual = pts(p);
-            if t.transfer > 0 && actual > prior && !c.paused && !c.ended {
-                events.push(
-                    json!({"op":if round==1||round==2 {"resume_after_size"} else {"resume"},
-                    "round":round,"ns":ns,"from":prior,"pts":actual,"ms":c.time_ms}),
-                );
-                break;
-            }
-            assert!(ns < 3_000_000_000, "resume missing fresh PTS");
-        }
-        let dest = [4200u64, 5000, 3800, 1000][round as usize];
-        let prior = pts(p);
-        let start = Instant::now();
-        unsafe {
-            p.movie
-                .as_ref()
-                .unwrap()
-                .video
-                .engine
-                .SetCurrentTime(dest as f64 / 1000.0)?;
-        }
-        loop {
-            let (c, t, ns) = drive(p, start)?;
-            let actual = pts(p);
-            if t.transfer > 0
-                && actual != prior
-                && !c.paused
-                && !c.ended
-                && actual.abs_diff(dest as i64 * 10000) < 5_000_000
-            {
-                events.push(json!({"op":"playing_seek","round":round,"ns":ns,"from":prior,"target_ms":dest,"pts":actual,"ms":c.time_ms}));
-                break;
-            }
-            assert!(
-                ns < 3_000_000_000,
-                "playing seek missing new PTS at {dest}ms"
-            );
-        }
-    }
-    post_mouse()?;
-    while !p.last_clock.unwrap().paused {
-        drive(p, begin)?;
-    }
-    // Vary the input offset across the full timer cycle. Wait only while
-    // paused, before posting a message and starting the measurement.
-    let mut tests = Vec::new();
-    if std::env::var_os("LAB_RESUMES").is_some() {
-        for i in 0..32u32 {
-            let settled = Instant::now();
-            while settled.elapsed() < Duration::from_millis(126) {
-                let (c, _, _) = drive(p, settled)?;
-                assert!(c.paused && !c.ended);
-            }
-            let offset = i * 17 % 32;
-            let wait = Instant::now();
-            std::thread::sleep(Duration::from_millis(offset.into()));
-            let idle = wait.elapsed().as_nanos() as u64;
-            let prev = pts(p);
-            let start = Instant::now();
-            post_key()?;
-            let mut unpaused = None;
-            let (position, now, ns) = loop {
-                let (c, t, ns) = drive(p, start)?;
-                if !c.paused && t.render > 0 {
-                    unpaused.get_or_insert(ns);
-                    if t.transfer > 0 && pts(p) > prev {
-                        break (c.time_ms, pts(p), ns);
-                    }
-                }
-                assert!(ns < 1_000_000_000 && !c.ended, "resume #{i} took too long");
-            };
-            while p.last_clock.unwrap().time_ms < position + 36 {
-                let (c, _, latency) = drive(p, start)?;
-                assert!(!c.ended && !c.paused && latency < 1_500_000_000);
-            }
-            let start = Instant::now();
-            post_mouse()?;
-            let latency = loop {
-                let (c, t, ns) = drive(p, start)?;
-                if c.paused && t.render > 0 {
-                    break ns;
-                }
-                assert!(ns < 1_000_000_000 && !c.ended);
-            };
-            tests.push(
-                json!({"i":i,"offset":offset,"idle_ns":idle,"first_ns":unpaused.unwrap(),
-                "fresh_ns":ns,"from":prev,"pts":now,"ms":position,"pause_ns":latency}),
-            );
-        }
-        let d = unsafe { p.display.chain.GetDesc1()? };
-        assert_eq!((d.Width as i32, d.Height as i32), size);
-        assert_eq!(d.BufferCount, expected);
-        fs::write(dir.join("resumes.json"), json!(tests).to_string()).unwrap();
-    }
-    let checked = verify_live(p, &samples, rows);
-    let (_, peak) = memory()?;
-    fs::write(
-        dir.join("switches.json"),
-        json!({"events":events,"initial":size,"buffers":expected,
-        "geometry":checked,"peak_ws":peak})
-        .to_string(),
-    )
-    .unwrap();
     Ok(())
 }

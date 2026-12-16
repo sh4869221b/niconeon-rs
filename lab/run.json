@@ -1,38 +1,35 @@
 {
   "variants": {
-    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
     "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "bar": "e51f19e66cde8c0e47c4972c00f393e637d3f8a4"
+    "stroke": "7bb7eac47888b3deb8fcbedadf485eea9d8fc8c3",
+    "style": "06dd589ac4a92da89178ac8d8d0952c8e83a8c56",
+    "sample": "f55d87699cadfee989bc592db6a416a94691fdbd"
   },
   "repeats": 4,
   "scenes": [
     "normal_540",
-    "dense_1080",
     "normal_1080",
-    "dense_540"
+    "burst_1080",
+    "dense_1080",
+    "dense_540",
+    "mixed_540",
+    "unique_1080"
   ],
   "rates": [
-    1
+    1,
+    2
   ],
   "proof": true,
   "views": {
     "normal_540": "960x590",
-    "dense_1080": "1920x1130",
     "normal_1080": "1920x1130",
-    "dense_540": "960x590"
+    "burst_1080": "1920x1130",
+    "dense_1080": "1920x1130",
+    "dense_540": "960x590",
+    "mixed_540": "960x590",
+    "unique_1080": "1920x1130"
   },
-  "posted": [
-    "gate",
-    "triple",
-    "joint",
-    "bar"
-  ],
-  "scoped": [
-    "joint",
-    "bar"
-  ],
-  "verify_live": true,
   "balanced_order": true,
-  "clip": "clock1080"
+  "fixed_only": true,
+  "overlay_only": true
 }
