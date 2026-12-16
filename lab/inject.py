@@ -38,12 +38,17 @@ def inject(root):
             player.engine.Play()?;"""),
           *timer("transfer", "self.engine\n                .TransferVideoFrame(", "self.pts = Some(pts);"))
     patch("src/player.rs",
+          ("let events = EVENTS.take();", """let events = EVENTS.take();
+        if events.toggle || events.open.is_some() { smoke::event_consumed(); }"""),
           ("        WM_DROPFILES => {", """        WM_GETMINMAXINFO => unsafe {
             // Let the lab back buffer exceed the remote desktop's tracking bounds.
             let limits = &mut *(lp.0 as *mut MINMAXINFO);
             limits.ptMaxTrackSize = POINT { x: 4096, y: 4096 };
         },
         WM_DROPFILES => {"""),
+          ("                    self.display.set_comments(rows);", """                    let started = std::time::Instant::now();
+                    self.display.set_comments(rows);
+                    smoke::SUBMIT_NS.set(Some(started.elapsed().as_nanos() as u64));"""),
           *timer("upload", "self.display.update_frame(frame)?;", "dirty = true;\n            if first"),
           ("if self.render()? {\n            self.display.present()?;", """let render = std::time::Instant::now();
         if self.render()? {
@@ -107,8 +112,22 @@ def inject(root):
         dest.write("\n#[cfg(test)] mod reference;\n")
     player_text = (root / "src/player.rs").read_text(encoding="utf-8")
     paced = "false"
+    if "const PERIOD_MS: u32 = 1;" in player_text and "struct CaptionTimer(bool);" in player_text:
+        patch("src/player.rs",
+              ("const PERIOD_MS: u32 = 1;", """fn lab_resolution_ms() -> u32 {
+        static RESOLUTION: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+        *RESOLUTION.get_or_init(||{
+            let value=std::env::var("LAB_RESOLUTION_MS").unwrap_or_else(|_|"1".into()).parse::<u32>().unwrap();
+            assert!((1..=8).contains(&value));
+            value
+        })
+    }"""),
+              ("timeBeginPeriod(Self::PERIOD_MS)", "timeBeginPeriod(Self::lab_resolution_ms())"),
+              ("timeEndPeriod(Self::PERIOD_MS)", "timeEndPeriod(Self::lab_resolution_ms())"))
     if "caption_timer: Option<CaptionTimer>" in player_text:
         field = "active" if "struct CaptionTimer {" in player_text else "0"
+        if "source: Option<Owned<HANDLE>>" in player_text:
+            field = "source.is_some()"
         paced = "self.caption_timer.as_ref().is_some_and(|timer|timer." + field + ")"
     elif "timer_unavailable: bool" in player_text:
         paced = "self.timer.is_some()"
@@ -119,34 +138,6 @@ def inject(root):
     with display.open("a", encoding="utf-8") as dest:
         dest.write("""
 impl Display {
-    // Match the 1920x1080 letterboxing from Display::movie. Clear the
-    // background independently of the measured caption-only draw.
-    pub(super) fn lab_prepare_overlay(&mut self, window: HWND) -> Result<D2D_RECT_F> {
-        let mut client=RECT::default();
-        unsafe { GetClientRect(window,&mut client)?; }
-        self.resize(client.right as u32,client.bottom as u32)?;
-        let (w,h)=(client.right as f32,client.bottom as f32);
-        let dpi=unsafe{GetDpiForWindow(window)}.max(96) as f32 / 96.0;
-        let s=dpi.min(w/520.0).min(h/300.0);
-        let bottom=h-50.0*s;
-        let zoom=(w/1920.0).min(bottom/1080.0);
-        let (width,height)=(zoom*1920.0,zoom*1080.0);
-        let (x,y)=((w-width)*0.5,(bottom-height)*0.5);
-        unsafe {
-            self.context.BeginDraw();
-            self.context.Clear(Some(&color(0x274253)));
-            self.context.EndDraw(None,None)?;
-        }
-        Ok(rect(x,y,x+width,y+height))
-    }
-    pub(super) fn lab_overlay_only(&mut self, now: u64, area: D2D_RECT_F)->Result<()> {
-        unsafe {self.context.BeginDraw();}
-        let result=self.captions(now, area);
-        let end=std::time::Instant::now();
-        unsafe {self.context.EndDraw(None,None)?;}
-        crate::player::smoke::record(|t|t.end=end.elapsed().as_nanos() as u64);
-        result
-    }
     pub(super) fn measure_reference(&self, text: &str, step: f32) -> Option<((), f32)> {
         let style = self.format(step * 0.68, true).ok()?;
         unsafe {
@@ -168,6 +159,14 @@ impl Display {
           ("self.visible.push(Line {", "self.visible.push(Line {\n                    index: (self.next + offset) as u32,"),
           ("    start: u64,\n    width: f32,", "    pub(crate) start: u64,\n    pub(crate) width: f32,"))
     patch("src/player/smoke.rs",
+          ("SendMessageW(window, WM_DROPFILES, Some(WPARAM(block.0 as usize)), None);", """if std::env::var_os("LAB_POSTED").is_some() {
+            if let Err(err) = PostMessageW(Some(window), WM_DROPFILES, WPARAM(block.0 as usize), LPARAM(0)) {
+                DragFinish(HDROP(block.0 as *mut _));
+                return Err(err);
+            }
+        } else {
+            SendMessageW(window, WM_DROPFILES, Some(WPARAM(block.0 as usize)), None);
+        }"""),
           ("    let wide: Vec<u16> = path.as_os_str()", """    send_drop_from_path(window, &path)
 }
 
