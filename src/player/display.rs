@@ -1,7 +1,9 @@
 //! Direct2D draws into a D3D11 flip-model swap chain. The same path works
 //! on an ordinary GPU and the Windows software adapter (WARP).
+mod glyphs;
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
+use std::cell::OnceCell;
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, RECT},
     Graphics::{
@@ -60,6 +62,12 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     Ok(device.ok_or(E_FAIL)?)
 }
 
+struct Caption {
+    text: IDWriteTextLayout,
+    drawing: OnceCell<Option<Vec<glyphs::Run>>>,
+    wide: bool,
+}
+
 pub struct Display {
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -67,7 +75,7 @@ pub struct Display {
     brush: ID2D1SolidColorBrush,
     size: (u32, u32),
     frame: Option<ID2D1Bitmap1>,
-    timeline: Timeline<IDWriteTextLayout>,
+    timeline: Timeline<Caption>,
 }
 
 impl Display {
@@ -353,7 +361,7 @@ impl Display {
     fn captions(&mut self, now: u64, area: D2D_RECT_F) -> Result<()> {
         let width = area.right - area.left;
         let height = area.bottom - area.top;
-        let step = Timeline::<IDWriteTextLayout>::row_height(height);
+        let step = Timeline::<Caption>::row_height(height);
         let style = self.format(step * 0.68, true)?;
         let writer = &self.writer;
         self.timeline.advance(now, width, height, |text| unsafe {
@@ -367,7 +375,14 @@ impl Display {
                 .ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
-            Some((layout, metrics.width))
+            Some((
+                Caption {
+                    text: layout,
+                    drawing: OnceCell::new(),
+                    wide: metrics.width > width,
+                },
+                metrics.width,
+            ))
         });
         unsafe {
             self.context
@@ -376,23 +391,39 @@ impl Display {
                 let x = area.left + line.left(now, width);
                 let y = area.top + step * line.lane as f32;
                 let radius = (step * 0.04).max(1.0);
-                for (dx, dy) in [(-radius, 0.0), (radius, 0.0), (0.0, -radius), (0.0, radius)] {
-                    self.context.DrawTextLayout(
-                        Vector2 {
-                            x: x + dx,
-                            y: y + dy,
-                        },
-                        &line.layout,
-                        self.ink(0x000000),
-                        D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-                    );
+                let caption = &line.layout;
+                let cache = caption.drawing.get_or_init(|| {
+                    if caption.wide {
+                        glyphs::capture(&caption.text)
+                    } else {
+                        None
+                    }
+                });
+                for (dx, dy, rgb) in [
+                    (-radius, 0.0, 0),
+                    (radius, 0.0, 0),
+                    (0.0, -radius, 0),
+                    (0.0, radius, 0),
+                    (0.0, 0.0, 0xffffff),
+                ] {
+                    let point = Vector2 {
+                        x: x + dx,
+                        y: y + dy,
+                    };
+                    let brush = self.ink(rgb);
+                    if let Some(runs) = cache {
+                        for run in runs {
+                            run.draw(&self.context, brush, point, area.left, area.right);
+                        }
+                    } else {
+                        self.context.DrawTextLayout(
+                            point,
+                            &caption.text,
+                            brush,
+                            D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                        );
+                    }
                 }
-                self.context.DrawTextLayout(
-                    Vector2 { x, y },
-                    &line.layout,
-                    self.ink(0xffffff),
-                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-                );
             }
             self.context.PopAxisAlignedClip();
         }
