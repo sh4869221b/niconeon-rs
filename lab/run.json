@@ -5,28 +5,30 @@
   },
   "repeats": 4,
   "scenes": [
-    "normal_540",
-    "dense_1080",
-    "burst_1080",
+    "normal_1080",
+    "dense_540",
     "none"
   ],
   "rates": [
-    1,
-    2
+    1
   ],
   "proof": true,
+  "views": {
+    "normal_1080": "1920x1130",
+    "dense_540": "960x590",
+    "none": "960x590"
+  },
   "verify_live": true,
   "balanced_order": true,
   "pattern": true,
   "mapped": [
     "mapped"
   ],
-  "views": {
-    "normal_540": "960x590",
-    "dense_1080": "1920x1130",
-    "burst_1080": "1920x1130",
-    "none": "960x590"
+  "switches": {
+    "before": 3,
+    "mapped": 3
   },
+  "resumes": true,
   "posted": [
     "before",
     "mapped"
@@ -34,6 +36,5 @@
   "scoped": [
     "before",
     "mapped"
-  ],
-  "cross_clock": true
+  ]
 }
