@@ -1,29 +1,25 @@
 {
   "variants": {
-    "period": "c018959d8825f0167e7db65828b864b2f624aa09",
-    "panel": "9e4b2a6ba587a1f73b3ccd1f712f9c3feae649e3",
-    "replay": "0c90752b6ff3a4c36dc726315160cf8ef8092fa7"
+    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
+    "queued2": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "queued3": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b"
   },
-  "repeats": 3,
+  "repeats": 4,
   "scenes": [
     "normal",
-    "dense",
-    "burst"
+    "none",
+    "dense"
   ],
   "rates": [
-    1,
-    2
+    1
   ],
   "proof": true,
   "large": true,
-  "balanced_order": true,
-  "verify_live": true,
-  "scoped": [
-    "period",
-    "panel",
-    "replay"
+  "posted": [
+    "queued2",
+    "queued3"
   ],
-  "pattern": true,
-  "edges": true,
-  "labels": true
+  "balanced_order": true,
+  "verify_live": true
 }

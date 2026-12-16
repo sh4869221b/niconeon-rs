@@ -206,6 +206,16 @@ fn verify_live(p: &Player, data: &Pass, rows: &[Comment]) -> Value {
     json!({"frames":data.frames.len(),"lines":pos,"distinct":shown.len(),"ids":shown})
 }
 
+thread_local! {
+    static REQUEST_START:Cell<Option<Instant>>=const {Cell::new(None)};
+    static REQUEST_DELAY:Cell<Option<u64>>=const {Cell::new(None)};
+}
+pub(super) fn event_consumed() {
+    if let Some(start) = REQUEST_START.take() {
+        REQUEST_DELAY.set(Some(start.elapsed().as_nanos() as u64));
+    }
+}
+
 fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> Result<Pass> {
     let mut frames = Vec::with_capacity(2048);
     let mut trace = std::env::var_os("LAB_VERIFY_LIVE").map(|_| LiveTrace {
@@ -214,10 +224,22 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     });
     let mut paced = 0usize;
     let check_timer = std::env::var_os("LAB_SCOPED").is_some();
+    let posted = std::env::var_os("LAB_POSTED").is_some();
+    REQUEST_DELAY.set(None);
     let initial_cpu = cpu()?;
     let start = Instant::now();
+    REQUEST_START.set(Some(start));
     if !replay {
         send_drop_from_path(p.window, path)?;
+    } else if posted {
+        unsafe {
+            PostMessageW(
+                Some(p.window),
+                WM_KEYDOWN,
+                WPARAM(VK_SPACE.0 as usize),
+                LPARAM(0),
+            )?;
+        }
     } else {
         unsafe {
             SendMessageW(
@@ -239,6 +261,9 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
             "playback timed out at {:?}",
             p.last_clock
         );
+        if REQUEST_DELAY.get().is_none() {
+            continue;
+        }
         let movie = p
             .movie
             .as_ref()
@@ -296,6 +321,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         trace,
         frames,
         meta: json!({
+            "dispatch_ns":REQUEST_DELAY.take().unwrap(),"posted":posted,
             "paced":paced,"replay":replay, "wall_ns":wall_ns, "cpu_ns":cpu_ns, "rate":observed_rate,
             "ws":ws, "peak_ws":peak,
         }),

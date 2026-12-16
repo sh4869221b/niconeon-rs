@@ -38,6 +38,8 @@ def inject(root):
             player.engine.Play()?;"""),
           *timer("transfer", "self.engine\n                .TransferVideoFrame(", "self.pts = Some(pts);"))
     patch("src/player.rs",
+          ("let events = EVENTS.take();", """let events = EVENTS.take();
+        if events.toggle || events.open.is_some() { smoke::event_consumed(); }"""),
           ("        WM_DROPFILES => {", """        WM_GETMINMAXINFO => unsafe {
             // Let the lab back buffer exceed the remote desktop's tracking bounds.
             let limits = &mut *(lp.0 as *mut MINMAXINFO);
@@ -142,6 +144,14 @@ impl Display {
           ("self.visible.push(Line {", "self.visible.push(Line {\n                    index: (self.next + offset) as u32,"),
           ("    start: u64,\n    width: f32,", "    pub(crate) start: u64,\n    pub(crate) width: f32,"))
     patch("src/player/smoke.rs",
+          ("SendMessageW(window, WM_DROPFILES, Some(WPARAM(block.0 as usize)), None);", """if std::env::var_os("LAB_POSTED").is_some() {
+            if let Err(err) = PostMessageW(Some(window), WM_DROPFILES, WPARAM(block.0 as usize), LPARAM(0)) {
+                DragFinish(HDROP(block.0 as *mut _));
+                return Err(err);
+            }
+        } else {
+            SendMessageW(window, WM_DROPFILES, Some(WPARAM(block.0 as usize)), None);
+        }"""),
           ("    let wide: Vec<u16> = path.as_os_str()", """    send_drop_from_path(window, &path)
 }
 

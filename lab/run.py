@@ -131,6 +131,8 @@ def run(temp):
                     folder.mkdir()
                     env = dict(os.environ, LAB_DIR=str(folder), LAB_CLIP=str(CLIP),
                                LAB_RATE=str(rate), LAB_SCENE=scene)
+                    if tag in config.get("posted",[]):
+                        env["LAB_POSTED"]="1"
                     if tag in config.get("switches",{}):
                         assert rate==1 and not config.get("fixed_only") and not config.get("cycle")
                         env["LAB_SWITCHES"]=str(config["switches"][tag])
