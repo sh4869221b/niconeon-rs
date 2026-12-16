@@ -3,6 +3,7 @@
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
 use std::collections::VecDeque;
+use std::hash::{DefaultHasher, Hasher};
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, RECT},
     Graphics::{
@@ -76,6 +77,7 @@ struct CaptionLayouts {
     step: f32,
     style: IDWriteTextFormat,
     recent: VecDeque<Caption>,
+    seen: [u64; 64],
 }
 
 struct Caption {
@@ -484,6 +486,7 @@ impl Display {
                 step,
                 style: self.format(step * 0.68, true)?,
                 recent: VecDeque::new(),
+                seen: [0; 64],
             });
         }
         let cache = self.layouts.as_mut().ok_or(E_FAIL)?;
@@ -506,7 +509,16 @@ impl Display {
                 .ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
-            // Hold only the last 32 distinct texts, even across dense bursts.
+            // Seed a few entries for short clips, then wait until a miss repeats.
+            // A collision may affect retention, never layout selection: the
+            // lookup above always compares the entire original string.
+            let mut hash = DefaultHasher::new();
+            hash.write(text.as_bytes());
+            let key = hash.finish();
+            let slot = &mut cache.seen[key as usize % 64];
+            if std::mem::replace(slot, key) != key && cache.recent.len() >= 4 {
+                return Some((layout, metrics.width));
+            }
             if cache.recent.len() == 32 {
                 cache.recent.pop_back();
             }
