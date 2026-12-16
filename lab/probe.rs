@@ -29,6 +29,31 @@ pub(super) fn record(f: impl FnOnce(&mut Times)) {
 }
 
 fn synthetic(name: &str) -> Vec<Comment> {
+    // Isolate run length, glyph variety and viewport with the same 4 s motion.
+    for kind in ["copy", "varied", "mixed", "regular"] {
+        if let Some(length) = name
+            .strip_prefix(kind)
+            .and_then(|suffix| suffix.parse::<usize>().ok())
+        {
+            assert!((1..=128).contains(&length));
+            let sequence = match kind {
+                "copy" => "草",
+                "varied" => "長い弾幕のテスト",
+                "mixed" => "日本語ABCかな",
+                _ => {
+                    "合成映像と日本語の表示確認紫黄色左右上下高速先頭標準風景音楽時計緑通過文章画素輪郭数字列波明暗"
+                }
+            };
+            let text: String = sequence.chars().cycle().take(length).collect();
+            return [0, 4000]
+                .into_iter()
+                .map(|time_ms| Comment {
+                    time_ms,
+                    text: text.clone(),
+                })
+                .collect();
+        }
+    }
     let mut rows = Vec::new();
     let count = match name {
         "none" => 0,
@@ -519,6 +544,7 @@ fn background(tint: [u8; 4]) -> Vec<u8> {
 // Same synthetic background, status and media timestamps across builds, independent
 // of the scheduler and decoder. Never read back the swapchain in timed playback.
 fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()> {
+    let overlay_only = std::env::var_os("LAB_OVERLAY_ONLY").is_some();
     let pixels = background([83u8, 66, 39, 255]);
     let bitmap = unsafe {
         let wic: IWICImagingFactory =
@@ -614,6 +640,11 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
             ended: i >= labels && ms == 3601000,
         };
         TIMES.set(Times::default());
+        let area = if overlay_only {
+            Some(p.display.lab_prepare_overlay(p.window)?)
+        } else {
+            None
+        };
         let started = Instant::now();
         if let Some(image) = &alternate {
             p.display
@@ -631,7 +662,10 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         } else {
             &p.status
         };
-        p.display.draw(p.window, Some(clock), display_status)?;
+        match area {
+            Some(bounds) => p.display.lab_overlay_only(ms, bounds)?,
+            None => p.display.draw(p.window, Some(clock), display_status)?,
+        }
         let mut t = TIMES.get();
         t.render = started.elapsed().as_nanos() as u64;
         recorded += p.display.probe_commands();

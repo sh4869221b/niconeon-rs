@@ -119,6 +119,34 @@ def inject(root):
     with display.open("a", encoding="utf-8") as dest:
         dest.write("""
 impl Display {
+    // Match the 1920x1080 letterboxing from Display::movie. Clear the
+    // background independently of the measured caption-only draw.
+    pub(super) fn lab_prepare_overlay(&mut self, window: HWND) -> Result<D2D_RECT_F> {
+        let mut client=RECT::default();
+        unsafe { GetClientRect(window,&mut client)?; }
+        self.resize(client.right as u32,client.bottom as u32)?;
+        let (w,h)=(client.right as f32,client.bottom as f32);
+        let dpi=unsafe{GetDpiForWindow(window)}.max(96) as f32 / 96.0;
+        let s=dpi.min(w/520.0).min(h/300.0);
+        let bottom=h-50.0*s;
+        let zoom=(w/1920.0).min(bottom/1080.0);
+        let (width,height)=(zoom*1920.0,zoom*1080.0);
+        let (x,y)=((w-width)*0.5,(bottom-height)*0.5);
+        unsafe {
+            self.context.BeginDraw();
+            self.context.Clear(Some(&color(0x274253)));
+            self.context.EndDraw(None,None)?;
+        }
+        Ok(rect(x,y,x+width,y+height))
+    }
+    pub(super) fn lab_overlay_only(&mut self, now: u64, area: D2D_RECT_F)->Result<()> {
+        unsafe {self.context.BeginDraw();}
+        let result=self.captions(now, area);
+        let end=std::time::Instant::now();
+        unsafe {self.context.EndDraw(None,None)?;}
+        crate::player::smoke::record(|t|t.end=end.elapsed().as_nanos() as u64);
+        result
+    }
     pub(super) fn measure_reference(&self, text: &str, step: f32) -> Option<((), f32)> {
         let style = self.format(step * 0.68, true).ok()?;
         unsafe {
