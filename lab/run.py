@@ -81,13 +81,6 @@ def stats(path):
         summary["wall"] = timing([b["wall"] - a["wall"] for a,b in zip(rows,rows[1:])])
         video = [r for i,r in enumerate(rows) if i == 0 or r["pts"] != rows[i-1]["pts"]]
         summary["video_dt"] = timing([b["wall"] - a["wall"] for a,b in zip(video,video[1:])])
-        # On a replay the clock can restart before the first new bitmap.
-        # Keep that interval in readiness, separate from steady video cadence.
-        fresh = [r for r in rows if r["transfer"]]
-        fresh = [r for i,r in enumerate(fresh) if not i or fresh[i-1]["pts"] != r["pts"]]
-        summary["fresh_start"] = round(fresh[0]["wall"]/1e6, 3)
-        summary["fresh_count"] = len(fresh)
-        summary["fresh_video_dt"] = timing([b["wall"]-a["wall"] for a,b in zip(fresh,fresh[1:])])
         summary["caption_dt"] = timing([b["wall"] - a["wall"] for a,b in zip(rows,rows[1:])
                                         if a["visible"] and b["visible"] and a["ms"] != b["ms"]])
     return summary
@@ -111,19 +104,13 @@ def run(temp):
             built[revision] = build(temp,tag,revision)
         progs[tag] = built[revision]
     proofs = {}
+    full_images = {}
     mismatches = []
     for rep in range(1, 1 + config["repeats"]):
         for scene in config["scenes"]:
             for rate in config["rates"]:
                 tags = list(progs)
-                if config.get("balanced_order",False):
-                    # Latin rotations and their reversals give every variant
-                    # the same number of early, middle and late starts.
-                    k=(rep-1)%len(tags)
-                    tags=tags[k:]+tags[:k]
-                    if ((rep-1)//len(tags))%2:
-                        tags.reverse()
-                elif rep % 2 == 0:
+                if rep % 2 == 0:
                     tags.reverse()
                 for tag in tags:
                     label = f"{tag}-{scene}-{rate}-{rep}"
@@ -135,6 +122,14 @@ def run(temp):
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
+                    if config.get("phases", False):
+                        env["LAB_PHASES"]="1"
+                    if config.get("every", False):
+                        env["LAB_EVERY"]="1"
+                    if tag in config.get("audit",[]):
+                        env["LAB_AUDIT"]="1"
+                    if tag in config.get("anchor",[]):
+                        env["LAB_ANCHOR"]="1"
                     if tag in config.get("scoped", []):
                         env["LAB_SCOPED"]="1"
                         if rep==1 and scene in config.get("cycle",[]) and rate==1:
@@ -163,7 +158,7 @@ def run(temp):
                         env["LAB_PROOF"] = "1"
                     print("START", label)
                     process(progs[tag], "player::smoke::profile_synthetic", "--exact",
-                            "--ignored", "--nocapture", "--test-threads=1", env=env, timeout=120)
+                            "--ignored", "--nocapture", "--test-threads=1", env=env, timeout=210 if config.get('phases') else 120)
                     if "LAB_PATTERN" in env and not "LAB_FIXED_ONLY" in env:
                         source = json.loads((folder/"source.json").read_text())
                         print("UPLOAD",label,source)
@@ -188,6 +183,14 @@ def run(temp):
                     if not config.get("fixed_only", False) and not all(x in summary for x in ("first", "replay")):
                         raise RuntimeError("missing playback data")
                     save(folder / "stats.json", summary)
+                    if "LAB_EVERY" in env:
+                        pix=json.loads((folder/"pixels.json").read_text())
+                        ref=full_images.setdefault((scene,rate),pix["hashes"])
+                        assert len(pix["hashes"])==len(ref)
+                        diff=[i for i,(a,b) in enumerate(zip(ref,pix["hashes"])) if a!=b]
+                        print("ALLPIXELS",label,len(ref),"cross",len(diff),"local",len(pix["diff"]))
+                        if diff or pix["diff"]:
+                            mismatches.append((label, {"diff":diff, "local":len(pix["diff"])}))
                     if "LAB_PROOF" in env:
                         extra = json.loads((folder / "post.json").read_text())
                         print("PATH", label, extra)

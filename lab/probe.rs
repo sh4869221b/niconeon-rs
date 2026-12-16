@@ -18,6 +18,7 @@ pub(super) struct Times {
     pub end: u64,
     pub present: u64,
     pub shaped: u64,
+    pub reused: u64,
 }
 
 thread_local! { static TIMES: Cell<Times> = Cell::new(Times::default()); }
@@ -35,13 +36,13 @@ fn synthetic(name: &str) -> Vec<Comment> {
         "normal" => 64,
         "burst" => 6054,
         "dense" | "unique" | "repeat" | "simultaneous" => 12_000,
-        "mixed" => 480,
+        "mixed" | "scripts" => 480,
         _ => panic!("unexpected scene"),
     };
     for i in 0..count {
         let time_ms = match name {
             "normal" => i * 125,
-            "mixed" => i * 8000 / 480,
+            "mixed" | "scripts" => i * 8000 / 480,
             "simultaneous" => i / 3000 * 1500,
             "burst" if i < 6000 => i / 5,
             "burst" => 1250 + (i - 6000) * 125,
@@ -71,6 +72,25 @@ fn synthetic(name: &str) -> Vec<Comment> {
                 4 => format!("一意な投稿番号 {i}"),
                 _ => format!("試験{i}"),
             },
+            "scripts" => [
+                "ひらがな「W」ω かな",
+                "🧑🏾‍💻 VS 👩‍🚀",
+                "بسم الله 日本語",
+                "धन्यवाद्",
+                "x\u{301}\u{327}g\u{308}",
+                "مرحبا123🙂שָׁלוֹם",
+                "カタカナ\t漢字",
+                "🫶🏼🏳️‍🌈🇯🇵☺️",
+                "𠮷・異體字・☃︎・雪",
+                "♩🎵♪️🚃",
+                "한글が流れる",
+                "縦\n横",
+                "123/\u{2067}שלום\u{2069}/Ｚ",
+                "थोड़ा हिन्दी",
+                "กขคภาษาไทย",
+                "ffi fi fl ii 亜",
+            ][(i % 16) as usize]
+                .to_string(),
             "mixed" => [
                 "日本語𠮷野家",
                 "عربي・にほんご",
@@ -553,6 +573,14 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
     let mut out = BufWriter::new(fs::File::create(dir.join("geometry.txt")).unwrap());
     let mut trace = Vec::new();
     let mut times: Vec<_> = (0..480 / rate).map(|i| i * rate * 1000 / 60).collect();
+    let phases = std::env::var_os("LAB_PHASES").is_some();
+    let extra_start = times.len();
+    if phases {
+        times.extend(160..544);
+        times.extend(1724..1924);
+        times.extend(3920..4160);
+        times.extend((0..97).map(|i| 5200 + i * 23));
+    }
     let last = times.len();
     times.extend([7999, 8000, 80, 1300, 1300, 3999, 4000, 6456, 5400, 7950]);
     let extra = times.len();
@@ -575,7 +603,33 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         ]);
     }
     let mut recorded = 0;
+    let mut reused = 0;
+    let mut all_visible = 0;
+    let every = std::env::var_os("LAB_EVERY").is_some();
+    let audit = std::env::var_os("LAB_AUDIT").is_some();
+    p.display.audit_anchor = std::env::var_os("LAB_ANCHOR").is_some();
+    let mut issues = Vec::new();
+    let mut hashes = Vec::new();
     for (i, ms) in times.into_iter().enumerate() {
+        if phases
+            && (extra_start + 10..extra_start + 200).contains(&i)
+            && (i - extra_start) % 37 == 0
+        {
+            // Move the letterbox while keeping the picture width fixed.
+            let mut rect = RECT::default();
+            unsafe {
+                GetWindowRect(p.window, &mut rect)?;
+                SetWindowPos(
+                    p.window,
+                    None,
+                    0,
+                    0,
+                    rect.right - rect.left,
+                    rect.bottom - rect.top + 7,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                )?;
+            }
+        }
         if i >= extra && i < labels && (i - extra) % 7 == 0 {
             let (w, h) = sizes[(i - extra) / 7];
             unsafe {
@@ -635,6 +689,8 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         let mut t = TIMES.get();
         t.render = started.elapsed().as_nanos() as u64;
         recorded += p.display.probe_commands();
+        reused += t.reused;
+        all_visible += p.display.timeline.visible.len();
         let lines = &p.display.timeline.visible;
         trace.push(Frame {
             wall: 0,
@@ -683,12 +739,73 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
                 );
             }
         }
+
+        if every {
+            use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
+            let before = read_proof(p)?;
+            let mut digest = [0u8; 32];
+            unsafe {
+                BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &before, &mut digest).ok()?;
+            }
+            hashes.push(
+                digest
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>(),
+            );
+            if audit {
+                p.display.audit_direct = true;
+                p.display.draw(p.window, Some(clock), display_status)?;
+                p.display.audit_direct = false;
+                let direct = read_proof(p)?;
+                if before != direct {
+                    let mut client = RECT::default();
+                    unsafe {
+                        GetClientRect(p.window, &mut client)?;
+                    }
+                    let w = client.right as usize;
+                    let mut changed = 0;
+                    let mut max_delta = 0;
+                    let mut bbox = [w, client.bottom as usize, 0, 0];
+                    let mut points = Vec::new();
+                    for (j, (a, b)) in before
+                        .chunks_exact(4)
+                        .zip(direct.chunks_exact(4))
+                        .enumerate()
+                    {
+                        if a != b {
+                            let (x, y) = (j % w, j / w);
+                            changed += 1;
+                            if points.len() < 5 {
+                                points.push((x, y, a[0], b[0]));
+                            }
+                            for (u, v) in a.iter().zip(b) {
+                                max_delta = max_delta.max(u.abs_diff(*v));
+                            }
+                            bbox = [
+                                bbox[0].min(x),
+                                bbox[1].min(y),
+                                bbox[2].max(x),
+                                bbox[3].max(y),
+                            ];
+                        }
+                    }
+                    issues.push(json!({"index":i,"ms":ms,"pixels":changed,"max":max_delta,"bbox":bbox,"points":points}));
+                }
+            }
+        }
+    }
+    if every {
+        fs::write(
+            dir.join("pixels.json"),
+            json!({"hashes":hashes,"diff":issues}).to_string(),
+        )
+        .unwrap();
     }
     out.flush().unwrap();
     csv(&dir.join("fixed.csv"), &trace);
     let (ws, peak) = memory()?;
-    let extra =
-        json!({"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded});
+    let extra = json!({"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded,"visible":all_visible,"reused":reused});
     fs::write(dir.join("post.json"), extra.to_string()).unwrap();
     Ok(())
 }
