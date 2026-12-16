@@ -212,7 +212,6 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         geometry: Vec::with_capacity(64000),
         sizes: Vec::with_capacity(600),
     });
-    let mut stats = std::env::var_os("LAB_QUEUE").map(|_| Vec::with_capacity(1024));
     let mut paced = 0usize;
     let check_timer = std::env::var_os("LAB_SCOPED").is_some();
     let initial_cpu = cpu()?;
@@ -274,30 +273,6 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
             if let Some(t) = trace.as_mut() {
                 t.capture(p, clock.time_ms);
             }
-            if let Some(stats) = stats.as_mut() {
-                // Read statistics outside the render and Present timers. Never
-                // force a flush. Virtual displays may report unavailable data.
-                unsafe {
-                    let mut stamp = 0;
-                    windows::Win32::System::Performance::QueryPerformanceCounter(&mut stamp)?;
-                    let mut info = windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS::default();
-                    let chain = &p.display.chain;
-                    let last = chain.GetLastPresentCount().unwrap_or_default();
-                    let result = chain
-                        .GetFrameStatistics(&mut info)
-                        .err()
-                        .map_or(0, |e| e.code().0);
-                    stats.push([
-                        stamp,
-                        last as i64,
-                        result as i64,
-                        info.PresentCount as i64,
-                        info.PresentRefreshCount as i64,
-                        info.SyncRefreshCount as i64,
-                        info.SyncQPCTime,
-                    ]);
-                }
-            }
             frames.push(Frame {
                 wall,
                 position: clock.time_ms,
@@ -314,23 +289,6 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     let wall_ns = start.elapsed().as_nanos() as u64;
     let cpu_ns = cpu()? - initial_cpu;
     let (ws, peak) = memory()?;
-    if let Some(stats) = stats {
-        let path = PathBuf::from(std::env::var_os("LAB_DIR").unwrap()).join(if replay {
-            "queue-replay.json"
-        } else {
-            "queue-first.json"
-        });
-        let mut hz = 0i64;
-        let (count, limit) = unsafe {
-            windows::Win32::System::Performance::QueryPerformanceFrequency(&mut hz)?;
-            let dev: windows::Win32::Graphics::Dxgi::IDXGIDevice1 = p.display.chain.GetDevice()?;
-            (
-                p.display.chain.GetDesc1()?.BufferCount,
-                dev.GetMaximumFrameLatency()?,
-            )
-        };
-        fs::write(path,json!({"hz":hz,"buffers":count,"limit":limit,"fields":["stamp","last","status","present","refresh","sync","qpc"],"rows":stats}).to_string()).unwrap();
-    }
     assert_eq!(p.status, status);
     assert!(frames.len() > 20 && frames.last().unwrap().position > 7500);
     assert!(frames.iter().any(|f| f.count > 0) || status.contains("コメント 0 件"));
@@ -925,10 +883,124 @@ fn profile_synthetic() -> Result<()> {
         assert!(!p.pacing_active());
         fs::write(dir.join("cycle.json"),r#"{"ended":true,"minimized":true,"restored":true,"paused":true,"resumed":true,"cleared":true}"#).unwrap();
     }
+    let mut controls = exercise_controls(&mut p, &path)?;
     unsafe {
         DestroyWindow(p.window)?;
     }
     drop(p);
+    assert!(REQUESTS.get() >= 5);
+    assert_eq!(GRANTED.get(), RELEASES.get());
+    if FAULT.with(|fault| fault == "period") {
+        assert_eq!(GRANTED.get(), 0);
+        assert_eq!(WAIT_CALLS.get(), 0);
+    } else {
+        assert_eq!(GRANTED.get(), REQUESTS.get());
+        assert!(WAIT_CALLS.get() > 0);
+    }
+    controls["requests"] = json!(REQUESTS.get());
+    controls["granted"] = json!(GRANTED.get());
+    controls["releases"] = json!(RELEASES.get());
+    controls["waits"] = json!(WAIT_CALLS.get());
+    controls["fault"] = json!(FAULT.with(Clone::clone));
+    fs::write(dir.join("controls.json"), controls.to_string()).unwrap();
     fs::remove_file(path).unwrap();
     Ok(())
+}
+
+// Fault injection is confined to this disposable diagnostic build.
+thread_local! {
+    static REQUESTS: Cell<usize> = const {Cell::new(0)};
+    static GRANTED: Cell<usize> = const {Cell::new(0)};
+    static RELEASES: Cell<usize> = const {Cell::new(0)};
+    static WAIT_CALLS: Cell<usize> = const {Cell::new(0)};
+    static FAULT: String = std::env::var("LAB_FAULT").unwrap_or_default();
+}
+pub(super) fn request_resolution(ms: u32) -> u32 {
+    REQUESTS.set(REQUESTS.get() + 1);
+    if FAULT.with(|fault| fault == "period") {
+        return 97;
+    }
+    let code = unsafe { timeBeginPeriod(ms) };
+    if code == TIMERR_NOERROR {
+        assert_eq!(GRANTED.get(), RELEASES.get());
+        GRANTED.set(GRANTED.get() + 1);
+    }
+    code
+}
+pub(super) fn release_resolution(ms: u32) {
+    assert_eq!(GRANTED.get(), RELEASES.get() + 1);
+    assert_eq!(unsafe { timeEndPeriod(ms) }, TIMERR_NOERROR);
+    RELEASES.set(RELEASES.get() + 1);
+}
+pub(super) fn wait_or_fail(delay: u32) -> WAIT_EVENT {
+    WAIT_CALLS.set(WAIT_CALLS.get() + 1);
+    if FAULT.with(|fault| fault == "wait") {
+        return WAIT_FAILED;
+    }
+    unsafe { MsgWaitForMultipleObjectsEx(None, delay, QS_ALLINPUT, MWMO_INPUTAVAILABLE) }
+}
+fn exercise_controls(p: &mut Player, path: &Path) -> Result<Value> {
+    let hwnd = p.window;
+    assert!(p.caption_timer.is_none());
+    assert_eq!(GRANTED.get(), RELEASES.get());
+    let before = REQUESTS.get();
+    p.reset();
+    send_drop_from_path(hwnd, path)?;
+    until(p, |p, c| p.caption_timer.is_some() && c.time_ms >= 450)?;
+    let denied = FAULT.with(|fault| fault == "period");
+    assert_eq!(p.pacing_active(), !denied);
+    assert_eq!(
+        REQUESTS.get(),
+        before + 1,
+        "repeated requests on a moving comment"
+    );
+    let post = |msg, wp, lp| unsafe { PostMessageW(Some(hwnd), msg, WPARAM(wp), LPARAM(lp)) };
+    // Simulate a delayed display while timer and autorepeat messages are queued.
+    p.caption_timer.as_mut().unwrap().next = Instant::now() - Duration::from_millis(125);
+    let start = Instant::now();
+    post(WM_TIMER, FRAME_TIMER, 0)?;
+    post(WM_KEYDOWN, VK_SPACE.0 as usize, 1 << 30)?;
+    post(WM_LBUTTONUP, 0, 0)?;
+    until(p, |_, c| c.paused)?;
+    let pause = start.elapsed().as_micros() as u64;
+    assert!(pause < 1_000_000);
+    assert!(p.caption_timer.is_none());
+    assert_eq!(GRANTED.get(), RELEASES.get());
+    for _ in 0..4 {
+        assert!(p.step()?);
+        assert!(p.last_clock.unwrap().paused);
+    }
+    post(WM_KEYDOWN, VK_SPACE.0 as usize, 0)?;
+    until(p, |p, c| !c.paused && p.caption_timer.is_some())?;
+    assert_eq!(p.pacing_active(), !denied);
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_MINIMIZE);
+    }
+    until(
+        p,
+        |p, _| unsafe { IsIconic(hwnd).as_bool() } && p.caption_timer.is_none(),
+    )?;
+    assert_eq!(GRANTED.get(), RELEASES.get());
+    unsafe {
+        let _ = ShowWindow(hwnd, SW_RESTORE);
+    }
+    until(p, |p, _| p.caption_timer.is_some())?;
+    // Replace a movie while it is playing and verify its old guard was released.
+    let n = REQUESTS.get();
+    send_drop_from_path(hwnd, path)?;
+    until(p, |p, _| p.caption_timer.is_some() && REQUESTS.get() > n)?;
+    assert_eq!(p.pacing_active(), !denied);
+    assert_eq!(GRANTED.get(), RELEASES.get() + usize::from(!denied));
+    let start = Instant::now();
+    unsafe {
+        PostQuitMessage(0);
+    }
+    while p.step()? {
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+    let quit = start.elapsed().as_micros() as u64;
+    assert!(quit < 1_000_000);
+    Ok(
+        json!({"pause_us":pause,"quit_us":quit,"minimized":true,"restored":true,"replace":true,"autorepeat":true}),
+    )
 }

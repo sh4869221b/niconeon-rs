@@ -131,12 +131,7 @@ def run(temp):
                     folder.mkdir()
                     env = dict(os.environ, LAB_DIR=str(folder), LAB_CLIP=str(CLIP),
                                LAB_RATE=str(rate), LAB_SCENE=scene)
-                    if "chain" in config:
-                        buffers, limit = config["chain"][tag]
-                        assert buffers in (2,3) and limit in (0,1,2)
-                        env.update(LAB_BUFFERS=str(buffers), LAB_LIMIT=str(limit))
-                    if config.get("queue", False):
-                        env["LAB_QUEUE"]="1"
+                    env["LAB_FAULT"]=config["faults"][tag]
                     if "timer_probe_ms" in config:
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
@@ -187,6 +182,7 @@ def run(temp):
                         passed=json.loads((folder/"verified.json").read_text())
                         for attempt,meta in passed.items():
                             print("VERIFIED",label,attempt,meta["frames"],meta["lines"],meta["distinct"])
+                    print("CONTROL",label,(folder/"controls.json").read_text())
                     summary = {}
                     for path in sorted(folder.glob("*.csv")):
                         summary[path.stem] = stats(path)

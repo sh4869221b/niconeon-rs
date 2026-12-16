@@ -1,12 +1,10 @@
 {
   "variants": {
-    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "one": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "three": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "bounded": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "single": "54f070ff5dbda96ca9f862c042ead54a6345c0b5"
+    "scheduled": "4e095fd6d91032b294ecffe4912aaf8ba40eac97",
+    "period": "4e095fd6d91032b294ecffe4912aaf8ba40eac97",
+    "wait": "4e095fd6d91032b294ecffe4912aaf8ba40eac97"
   },
-  "repeats": 2,
+  "repeats": 1,
   "scenes": [
     "normal",
     "dense"
@@ -15,29 +13,14 @@
     1
   ],
   "proof": true,
-  "verify_live": true,
-  "large": true,
-  "chain": {
-    "gate": [
-      2,
-      0
-    ],
-    "one": [
-      2,
-      1
-    ],
-    "three": [
-      3,
-      0
-    ],
-    "bounded": [
-      3,
-      2
-    ],
-    "single": [
-      3,
-      1
-    ]
+  "faults": {
+    "scheduled": "",
+    "period": "period",
+    "wait": "wait"
   },
-  "queue": true
+  "scoped": [
+    "scheduled",
+    "wait"
+  ],
+  "verify_live": true
 }
