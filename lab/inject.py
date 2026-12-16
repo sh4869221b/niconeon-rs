@@ -133,6 +133,88 @@ impl Display {
           ("for row in &self.comments[self.next..end] {", "for (offset,row) in self.comments[self.next..end].iter().enumerate() {"),
           ("self.visible.push(Line {", "self.visible.push(Line {\n                    index: (self.next + offset) as u32,"),
           ("    start: u64,\n    width: f32,", "    pub(crate) start: u64,\n    pub(crate) width: f32,"))
+
+    # Experimental direct Media Foundation output. Enabled only by the explicit
+    # direct_video arm of the lab. Keep the WIC path as the control.
+    patch("src/player.rs",
+          ("let video = Video::open(path)?;", "let video = Video::lab_open(path, &self.display.chain)?;"),
+          ("self.display.update_frame(frame)?;", "self.display.lab_frame(frame)?;"))
+    patch("src/player/media.rs",
+          ("pub struct Video {", """use windows::Win32::Graphics::{Direct3D11::*, Dxgi::{Common::DXGI_SAMPLE_DESC,IDXGISwapChain1}};
+
+pub(super) enum LabFrame<'a> {
+    Wic(&'a IWICBitmap),
+    Texture(&'a ID3D11Texture2D),
+}
+pub struct Video {
+    gpu: Option<(ID3D11Device, IMFDXGIDeviceManager)>,
+    target: Option<(ID3D11Texture2D, RECT)>,"""),
+          ("impl Video {", """impl Video {
+    pub(super) fn lab_open(path:&Path, chain:&IDXGISwapChain1) -> Result<Self>{
+        if std::env::var_os("LAB_DIRECT_VIDEO").is_none() { return Self::open(path); }
+        unsafe {
+            let device: ID3D11Device=chain.GetDevice()?;
+            let guard:ID3D11Multithread=device.GetImmediateContext()?.cast()?;
+            let _=guard.SetMultithreadProtected(true);
+            let mut manager=None;
+            let mut token=0;
+            MFCreateDXGIDeviceManager(&mut token,&mut manager)?;
+            let manager=manager.ok_or(E_FAIL)?;
+            manager.ResetDevice(&device,token)?;
+            let mut video=Self::test_engine(path,Some(&manager))?;
+            video.gpu=Some((device,manager));
+            Ok(video)
+        }
+    }
+    pub(super) fn direct(&self)->bool { self.target.is_some() }"""),
+          ("                surface: None,", "                surface: None, gpu:None, target:None,"),
+          ("Result<Option<&IWICBitmap>>", "Result<Option<LabFrame<'_>>>"),
+          ("            if self.surface.is_none() {", """            if let Some((device,_))=&self.gpu {
+                if self.target.is_none(){
+                    let (mut width,mut height)=(0,0);
+                    self.engine.GetNativeVideoSize(Some(&mut width),Some(&mut height))?;
+                    if width==0 || height==0 || width>8192 || height>8192 {
+                        return Err(MF_E_UNSUPPORTED_FORMAT.into());
+                    }
+                    let desc=D3D11_TEXTURE2D_DESC{
+                        Width:width, Height:height, MipLevels:1,ArraySize:1,Format:DXGI_FORMAT_B8G8R8A8_UNORM,
+                        SampleDesc:DXGI_SAMPLE_DESC{Count:1,Quality:0},
+                        Usage:D3D11_USAGE_DEFAULT,
+                        BindFlags:(D3D11_BIND_SHADER_RESOURCE.0|D3D11_BIND_RENDER_TARGET.0)as u32,
+                        ..Default::default()
+                    };
+                    let mut dest=None;
+                    device.CreateTexture2D(&desc,None,Some(&mut dest))?;
+                    let rect=RECT{left:0,top:0,right:width as i32,bottom:height as i32};
+                    self.target=Some((dest.ok_or(E_FAIL)?,rect));
+                }
+                let (texture,rect)=self.target.as_ref().unwrap();
+                let border=MFARGB{rgbAlpha:255,..Default::default()};
+                let timer=std::time::Instant::now();
+                self.engine.TransferVideoFrame(texture,None,rect,Some(&border))?;
+                crate::player::smoke::record(|t| t.transfer=timer.elapsed().as_nanos()as u64);
+                self.pts=Some(pts);
+                return Ok(Some(LabFrame::Texture(texture)));
+            }
+            if self.surface.is_none() {"""),
+          ("Ok(Some(bitmap))", "Ok(Some(LabFrame::Wic(bitmap)))"))
+    with display.open("a",encoding="utf-8") as dest:
+        dest.write("""
+impl Display {
+    pub(super) fn lab_frame(&mut self,frame:super::media::LabFrame<'_>)->Result<()>{
+        match frame{
+            super::media::LabFrame::Wic(bitmap)=>self.update_frame(bitmap),
+            super::media::LabFrame::Texture(tex)=>{
+                if self.frame.is_none(){
+                    let dxgi:IDXGISurface=tex.cast()?;
+                    self.frame=Some(unsafe{self.context.CreateBitmapFromDxgiSurface(&dxgi,None)?});
+                }
+                Ok(())
+            }
+        }
+    }
+}
+""")
     patch("src/player/smoke.rs",
           ("    let wide: Vec<u16> = path.as_os_str()", """    send_drop_from_path(window, &path)
 }

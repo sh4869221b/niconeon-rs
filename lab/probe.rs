@@ -472,6 +472,48 @@ fn surface_check(p: &mut Player, path: &Path, dir: &Path, managed: bool) -> Resu
 }
 
 // WIC reference vs the texture actually kept by the player, after timing stops.
+
+fn decoded_proof(p: &mut Player, dir: &Path) -> Result<()> {
+    let start = Instant::now();
+    let mut pts_set = std::collections::BTreeSet::new();
+    let mut started = false;
+    unsafe {
+        SendMessageW(
+            p.window,
+            WM_KEYDOWN,
+            Some(WPARAM(VK_SPACE.0 as usize)),
+            None,
+        );
+    }
+    loop {
+        assert!(start.elapsed() < Duration::from_secs(25));
+        assert!(p.step()?);
+        let clock = p.last_clock.unwrap();
+        if !started && !clock.ended && clock.time_ms < 2500 {
+            started = true;
+        }
+        if !started {
+            continue;
+        }
+        if let Some(pts) = p.movie.as_ref().unwrap().video.pts
+            && pts > 0
+            && ((pts + 166_666) * 30 / 10_000_000) % 6 == 0
+            && pts_set.insert(pts)
+        {
+            let texture: ID3D11Texture2D =
+                unsafe { p.display.frame.as_ref().unwrap().GetSurface()?.cast()? };
+            let bytes = texture_bytes(&texture)?;
+            assert_eq!(bytes.len(), 1920 * 1080 * 4);
+            fs::write(dir.join(format!("decoded-{pts}.raw")), bytes).unwrap();
+        }
+        if clock.ended {
+            break;
+        }
+    }
+    assert!(pts_set.len() >= 5);
+    Ok(())
+}
+
 fn compare_upload(p: &Player) -> Result<Value> {
     let original = p.movie.as_ref().unwrap().video.surface.as_ref().unwrap();
     let bitmap = p.display.frame.as_ref().unwrap();
@@ -801,7 +843,7 @@ fn profile_synthetic() -> Result<()> {
     csv(&dir.join("replay.csv"), &replay.frames);
     let metadata = json!({
         "scene":scene,"count":count,"width":width,"height":height,"adapter":adapter,
-        "init_ns":init_ns, "first":first.meta, "replay":replay.meta
+        "direct_video":p.movie.as_ref().unwrap().video.direct(),"init_ns":init_ns, "first":first.meta, "replay":replay.meta
     });
     fs::write(dir.join("meta.json"), metadata.to_string()).unwrap();
     eprintln!("LAB {metadata}");
@@ -809,6 +851,9 @@ fn profile_synthetic() -> Result<()> {
         let result =
             compare_upload(&p).unwrap_or_else(|e| json!({"error":format!("{:08x}",e.code().0)}));
         fs::write(dir.join("source.json"), result.to_string()).unwrap();
+    }
+    if std::env::var_os("LAB_VIDEO_PROOF").is_some() {
+        decoded_proof(&mut p, &dir)?;
     }
     if first.trace.is_some() {
         let proof =
