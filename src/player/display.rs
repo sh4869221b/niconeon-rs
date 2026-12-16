@@ -2,6 +2,7 @@
 //! on an ordinary GPU and the Windows software adapter (WARP).
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
+use std::collections::HashMap;
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, RECT},
     Graphics::{
@@ -60,6 +61,14 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     Ok(device.ok_or(E_FAIL)?)
 }
 
+// Layouts here are immutable. The draw-time origin, stroke and clip are
+// applied separately to each comment using the same text.
+struct CaptionLayouts {
+    step: f32,
+    style: IDWriteTextFormat,
+    recent: HashMap<String, (IDWriteTextLayout, f32)>,
+}
+
 pub struct Display {
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -67,6 +76,7 @@ pub struct Display {
     brush: ID2D1SolidColorBrush,
     size: (u32, u32),
     frame: Option<ID2D1Bitmap1>,
+    layouts: Option<CaptionLayouts>,
     timeline: Timeline<IDWriteTextLayout>,
 }
 
@@ -114,6 +124,7 @@ impl Display {
                 brush,
                 size: (0, 0),
                 frame: None,
+                layouts: None,
                 timeline: Timeline::new(Vec::new()),
             })
         }
@@ -168,6 +179,7 @@ impl Display {
     }
 
     pub fn set_comments(&mut self, rows: Vec<Comment>) {
+        self.layouts = None;
         self.timeline = Timeline::new(rows);
     }
 
@@ -358,19 +370,36 @@ impl Display {
         let width = area.right - area.left;
         let height = area.bottom - area.top;
         let step = Timeline::<IDWriteTextLayout>::row_height(height);
-        let style = self.format(step * 0.68, true)?;
+        if self.layouts.as_ref().is_none_or(|l| l.step != step) {
+            self.layouts = Some(CaptionLayouts {
+                step,
+                style: self.format(step * 0.68, true)?,
+                recent: HashMap::new(),
+            });
+        }
+        let layouts = self.layouts.as_mut().ok_or(E_FAIL)?;
         let writer = &self.writer;
         self.timeline.advance(now, width, height, |text| unsafe {
+            if let Some(hit) = layouts.recent.get(text) {
+                return Some(hit.clone());
+            }
             let layout = writer
                 .CreateTextLayout(
                     &text.encode_utf16().collect::<Vec<_>>(),
-                    &style,
+                    &layouts.style,
                     65536.0,
                     step,
                 )
                 .ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
+            // Bound COM objects and copied strings even on an all-unique stream.
+            if layouts.recent.len() == 64 {
+                layouts.recent.clear();
+            }
+            layouts
+                .recent
+                .insert(text.to_owned(), (layout.clone(), metrics.width));
             Some((layout, metrics.width))
         });
         unsafe {
