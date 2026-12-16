@@ -1,43 +1,29 @@
 {
   "variants": {
-    "wic": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "section": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "create": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "reuse": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
+    "before": "98905f5931ad86bb43a269d31d1e11eff5850131",
+    "after": "121079867ac4ead7f18069e6bb1689ab6a946535"
   },
   "repeats": 4,
   "scenes": [
-    "normal_540",
-    "dense_1080"
+    "normal",
+    "dense",
+    "burst",
+    "none"
   ],
   "rates": [
     1,
     2
   ],
   "proof": true,
-  "views": {
-    "normal_540": "960x590",
-    "dense_1080": "1920x1130"
-  },
-  "storage": {
-    "wic": 0,
-    "section": 1,
-    "create": 2,
-    "reuse": 3
-  },
-  "verify_live": true,
   "balanced_order": true,
   "posted": [
-    "wic",
-    "section",
-    "create",
-    "reuse"
+    "before",
+    "after"
   ],
   "scoped": [
-    "wic",
-    "section",
-    "create",
-    "reuse"
+    "before",
+    "after"
   ],
-  "pattern": true
+  "verify_live": true,
+  "cross_clock": true
 }

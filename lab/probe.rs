@@ -18,16 +18,6 @@ pub(super) struct Times {
     pub end: u64,
     pub present: u64,
     pub shaped: u64,
-    pub cy_render: u64,
-    pub cy_transfer: u64,
-    pub cy_upload: u64,
-    pub cy_bitmap: u64,
-    pub cy_advance: u64,
-    pub cy_ink: u64,
-    pub cy_controls: u64,
-    pub cy_end: u64,
-    pub cy_present: u64,
-    pub bitmap: u64,
 }
 
 thread_local! { pub(super) static SUBMIT_NS: Cell<Option<u64>> = const { Cell::new(None) }; }
@@ -110,18 +100,6 @@ fn synthetic(name: &str) -> Vec<Comment> {
         rows.push(Comment { time_ms, text });
     }
     rows
-}
-
-pub(super) fn ui_sample() -> u64 {
-    let mut value = 0;
-    unsafe {
-        windows::Win32::System::WindowsProgramming::QueryThreadCycleTime(
-            GetCurrentThread(),
-            &mut value,
-        )
-        .unwrap();
-    }
-    value
 }
 
 fn cycle_counts() -> Result<(u64, u64)> {
@@ -459,14 +437,14 @@ fn csv(path: &Path, frames: &[Frame]) {
     let mut out = BufWriter::new(fs::File::create(path).unwrap());
     writeln!(
         out,
-        "wall,ms,pts,visible,ready,render,transfer,upload,advance,ink,controls,end,present,shaped,cy_render,cy_transfer,cy_upload,cy_bitmap,cy_advance,cy_ink,cy_controls,cy_end,cy_present,bitmap"
+        "wall,ms,pts,visible,ready,render,transfer,upload,advance,ink,controls,end,present,shaped"
     )
     .unwrap();
     for f in frames {
         let t = f.t;
         writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             f.wall,
             f.position,
             f.pts,
@@ -480,17 +458,7 @@ fn csv(path: &Path, frames: &[Frame]) {
             t.controls,
             t.end,
             t.present,
-            t.shaped,
-            t.cy_render,
-            t.cy_transfer,
-            t.cy_upload,
-            t.cy_bitmap,
-            t.cy_advance,
-            t.cy_ink,
-            t.cy_controls,
-            t.cy_end,
-            t.cy_present,
-            t.bitmap,
+            t.shaped
         )
         .unwrap();
     }
@@ -661,7 +629,7 @@ fn compare_upload(p: &Player) -> Result<Value> {
             .zip(expected.iter())
             .filter(|(a, b)| a != b)
             .count();
-        Ok(json!({"bytes":got.len(),"diff":differences,"path":storage_mode()}))
+        Ok(json!({"bytes":got.len(),"diff":differences,"path":p.display.probe_upload_path()}))
     }
 }
 
@@ -1364,9 +1332,4 @@ fn switches(
     )
     .unwrap();
     Ok(())
-}
-
-pub(super) fn storage_mode() -> u32 {
-    static MODE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *MODE.get_or_init(|| std::env::var("LAB_STORAGE").unwrap().parse().unwrap())
 }
