@@ -1,28 +1,36 @@
 {
   "variants": {
-    "baseline": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b",
+    "bar": "121079867ac4ead7f18069e6bb1689ab6a946535",
     "early": "f894035152c852b16384fb186d9f276f63442527",
     "recent": "85773688a8f5cd340816b891836982e22dcd59fb"
   },
-  "repeats": 1,
+  "repeats": 6,
   "scenes": [
-    "shifts_540",
-    "shifts_1080"
+    "shifts_1080",
+    "late_540",
+    "dense_1080",
+    "unique_1080"
   ],
   "rates": [
-    1,
     2
   ],
   "proof": true,
   "views": {
-    "shifts_540": "960x590",
-    "shifts_1080": "1920x1130"
+    "shifts_1080": "1920x1130",
+    "late_540": "960x590",
+    "dense_1080": "1920x1130",
+    "unique_1080": "1920x1130"
   },
-  "dpi": {},
-  "fixed_only": true,
-  "labels": true,
-  "edges": true,
-  "every": true,
-  "pattern": true,
-  "startup": true
+  "posted": [
+    "bar",
+    "early",
+    "recent"
+  ],
+  "scoped": [
+    "bar",
+    "early",
+    "recent"
+  ],
+  "balanced_order": true,
+  "verify_live": true
 }
