@@ -3,17 +3,17 @@
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
     "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b"
   },
-  "repeats": 3,
+  "repeats": 4,
   "scenes": [
-    "dense",
     "normal",
-    "none"
+    "none",
+    "dense",
+    "burst"
   ],
   "rates": [
     1
   ],
   "proof": true,
-  "large": true,
   "verify_live": true,
   "balanced_order": true,
   "switches": {
