@@ -18,16 +18,6 @@ pub(super) struct Times {
     pub end: u64,
     pub present: u64,
     pub shaped: u64,
-    pub cy_render: u64,
-    pub cy_transfer: u64,
-    pub cy_upload: u64,
-    pub cy_bitmap: u64,
-    pub cy_advance: u64,
-    pub cy_ink: u64,
-    pub cy_controls: u64,
-    pub cy_end: u64,
-    pub cy_present: u64,
-    pub bitmap: u64,
 }
 
 thread_local! { pub(super) static SUBMIT_NS: Cell<Option<u64>> = const { Cell::new(None) }; }
@@ -110,18 +100,6 @@ fn synthetic(name: &str) -> Vec<Comment> {
         rows.push(Comment { time_ms, text });
     }
     rows
-}
-
-pub(super) fn ui_sample() -> u64 {
-    let mut value = 0;
-    unsafe {
-        windows::Win32::System::WindowsProgramming::QueryThreadCycleTime(
-            GetCurrentThread(),
-            &mut value,
-        )
-        .unwrap();
-    }
-    value
 }
 
 fn cycle_counts() -> Result<(u64, u64)> {
@@ -330,6 +308,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         .unwrap()
         .parse::<u64>()
         .unwrap();
+    let mut stats = std::env::var_os("LAB_QUEUE").map(|_| Vec::with_capacity(1024));
     let mut footprints = Vec::with_capacity(12);
     let mut next_check = 4000u64;
     let mut frames = Vec::with_capacity(4096);
@@ -414,6 +393,30 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
             if let Some(t) = trace.as_mut() {
                 t.capture(p, clock.time_ms);
             }
+            if let Some(stats) = stats.as_mut() {
+                // Read statistics outside the render and Present timers. Never
+                // force a flush. Virtual displays may report unavailable data.
+                unsafe {
+                    let mut stamp = 0;
+                    windows::Win32::System::Performance::QueryPerformanceCounter(&mut stamp)?;
+                    let mut info = windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS::default();
+                    let chain = &p.display.chain;
+                    let last = chain.GetLastPresentCount().unwrap_or_default();
+                    let result = chain
+                        .GetFrameStatistics(&mut info)
+                        .err()
+                        .map_or(0, |e| e.code().0);
+                    stats.push([
+                        stamp,
+                        last as i64,
+                        result as i64,
+                        info.PresentCount as i64,
+                        info.PresentRefreshCount as i64,
+                        info.SyncRefreshCount as i64,
+                        info.SyncQPCTime,
+                    ]);
+                }
+            }
             frames.push(Frame {
                 wall,
                 position: clock.time_ms,
@@ -441,6 +444,23 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     let ui_cycles = cycles.1.checked_sub(initial_cycles.1).unwrap();
     assert!(process_cycles > 0 && ui_cycles > 0);
     let (ws, peak) = memory()?;
+    if let Some(stats) = stats {
+        let path = PathBuf::from(std::env::var_os("LAB_DIR").unwrap()).join(if replay {
+            "queue-replay.json"
+        } else {
+            "queue-first.json"
+        });
+        let mut hz = 0i64;
+        let (count, limit) = unsafe {
+            windows::Win32::System::Performance::QueryPerformanceFrequency(&mut hz)?;
+            let dev: windows::Win32::Graphics::Dxgi::IDXGIDevice1 = p.display.chain.GetDevice()?;
+            (
+                p.display.chain.GetDesc1()?.BufferCount,
+                dev.GetMaximumFrameLatency()?,
+            )
+        };
+        fs::write(path,json!({"hz":hz,"buffers":count,"limit":limit,"fields":["stamp","last","status","present","refresh","sync","qpc"],"rows":stats}).to_string()).unwrap();
+    }
     assert_eq!(p.status, status);
     assert!(frames.len() > 20 && frames.last().unwrap().position > length_ms - 500);
     assert!(frames.iter().any(|f| f.count > 0) || status.contains("コメント 0 件"));
@@ -459,14 +479,14 @@ fn csv(path: &Path, frames: &[Frame]) {
     let mut out = BufWriter::new(fs::File::create(path).unwrap());
     writeln!(
         out,
-        "wall,ms,pts,visible,ready,render,transfer,upload,advance,ink,controls,end,present,shaped,cy_render,cy_transfer,cy_upload,cy_bitmap,cy_advance,cy_ink,cy_controls,cy_end,cy_present,bitmap"
+        "wall,ms,pts,visible,ready,render,transfer,upload,advance,ink,controls,end,present,shaped"
     )
     .unwrap();
     for f in frames {
         let t = f.t;
         writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             f.wall,
             f.position,
             f.pts,
@@ -480,17 +500,7 @@ fn csv(path: &Path, frames: &[Frame]) {
             t.controls,
             t.end,
             t.present,
-            t.shaped,
-            t.cy_render,
-            t.cy_transfer,
-            t.cy_upload,
-            t.cy_bitmap,
-            t.cy_advance,
-            t.cy_ink,
-            t.cy_controls,
-            t.cy_end,
-            t.cy_present,
-            t.bitmap,
+            t.shaped
         )
         .unwrap();
     }
@@ -1305,6 +1315,25 @@ fn switches(
     }
     // Vary the input offset across the full timer cycle. Wait only while
     // paused, before posting a message and starting the measurement.
+    let flush = |p: &Player, start: Instant| -> Value {
+        unsafe {
+            let chain = &p.display.chain;
+            let last = chain.GetLastPresentCount().unwrap_or_default();
+            let begin = start.elapsed().as_nanos() as u64;
+            let result = windows::Win32::Graphics::Dwm::DwmFlush()
+                .err()
+                .map_or(0, |e| e.code().0);
+            let ns = start.elapsed().as_nanos() as u64;
+            let mut info = windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS::default();
+            let stat = chain
+                .GetFrameStatistics(&mut info)
+                .err()
+                .map_or(0, |e| e.code().0);
+            json!({"begin_ns":begin,"return_ns":ns,"flush_status":result,"stat_status":stat,
+                "last":last,"reported":info.PresentCount,"refresh":info.PresentRefreshCount,
+                "sync":info.SyncRefreshCount,"qpc":info.SyncQPCTime})
+        }
+    };
     let mut tests = Vec::new();
     if std::env::var_os("LAB_RESUMES").is_some() {
         for i in 0..32u32 {
@@ -1331,6 +1360,7 @@ fn switches(
                 }
                 assert!(ns < 1_000_000_000 && !c.ended, "resume #{i} took too long");
             };
+            let resume_sync = flush(p, start);
             while p.last_clock.unwrap().time_ms < position + 36 {
                 let (c, _, latency) = drive(p, start)?;
                 assert!(!c.ended && !c.paused && latency < 1_500_000_000);
@@ -1344,10 +1374,8 @@ fn switches(
                 }
                 assert!(ns < 1_000_000_000 && !c.ended);
             };
-            tests.push(
-                json!({"i":i,"offset":offset,"idle_ns":idle,"first_ns":unpaused.unwrap(),
-                "fresh_ns":ns,"from":prev,"pts":now,"ms":position,"pause_ns":latency}),
-            );
+            tests.push(json!({"i":i,"offset":offset,"idle_ns":idle,"first_ns":unpaused.unwrap(),
+                "resume_sync":resume_sync,"pause_sync":flush(p,start),"fresh_ns":ns,"from":prev,"pts":now,"ms":position,"pause_ns":latency}));
         }
         let d = unsafe { p.display.chain.GetDesc1()? };
         assert_eq!((d.Width as i32, d.Height as i32), size);

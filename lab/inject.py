@@ -17,10 +17,10 @@ def inject(root):
         file.write_text(source, encoding="utf-8")
 
     def timer(label, start, end):
-        return [(start, f"let lab_cycles_{label} = crate::player::smoke::ui_sample(); let lab_start_{label} = std::time::Instant::now();\n        " + start),
-                (end, f"let cycles = crate::player::smoke::ui_sample().checked_sub(lab_cycles_{label}).unwrap(); crate::player::smoke::record(|t| t.cy_{label} = cycles); crate::player::smoke::record(|t| t.{label} = lab_start_{label}.elapsed().as_nanos() as u64);\n        " + end)]
+        return [(start, f"let lab_start_{label} = std::time::Instant::now();\n        " + start),
+                (end, f"crate::player::smoke::record(|t| t.{label} = lab_start_{label}.elapsed().as_nanos() as u64);\n        " + end)]
 
-    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",\n    "Win32_System_WindowsProgramming",'))
+    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",\n    "Win32_Graphics_Dwm",\n    "Win32_System_Performance",\n    "Win32_System_WindowsProgramming",'))
     patch("src/player/media.rs",
           ("    pub fn open(path: &Path) -> Result<Self> {", """    pub fn open(path: &Path) -> Result<Self> {
         Self::test_engine(path, None)
@@ -50,13 +50,13 @@ def inject(root):
                     self.display.set_comments(rows);
                     smoke::SUBMIT_NS.set(Some(started.elapsed().as_nanos() as u64));"""),
           *timer("upload", "self.display.update_frame(frame)?;", "dirty = true;\n            if first"),
-          ("if self.render()? {\n            self.display.present()?;", """let begin_ui=smoke::ui_sample(); let render = std::time::Instant::now();
+          ("if self.render()? {\n            self.display.present()?;", """let render = std::time::Instant::now();
         if self.render()? {
             let elapsed = render.elapsed().as_nanos() as u64;
-            let ui_done=smoke::ui_sample(); let present = std::time::Instant::now();
+            let present = std::time::Instant::now();
             self.display.present()?;
             smoke::record(|t| {
-                t.cy_render=ui_done-begin_ui; t.cy_present=smoke::ui_sample()-ui_done; t.render = elapsed;
+                t.render = elapsed;
                 t.present = present.elapsed().as_nanos() as u64;
             });"""))
     control = "control" if "fn control(" in (root / "src/player/display.rs").read_text(encoding="utf-8") else "label"
@@ -64,14 +64,12 @@ def inject(root):
           ("    frame: Option<ID2D1Bitmap1>,", "    pub(super) frame: Option<ID2D1Bitmap1>,"),
           ("    timeline: Timeline<", "    pub(super) timeline: Timeline<"),
           ("let layout = writer", "crate::player::smoke::record(|t| t.shaped += 1);\n            let layout = writer"),
-          *timer("bitmap", "let native = unsafe { frame.GetPixelSize() };", "self.captions(clock.time_ms, area)?;"),
           *timer("advance", "let step = Timeline::<", "unsafe {\n            self.context\n                .PushAxisAlignedClip"),
           *timer("ink", "unsafe {\n            self.context\n                .PushAxisAlignedClip", "Ok(())\n    }\n\n    pub fn draw("),
-          ("let fraction = (clock.time_ms", "let ui_controls=crate::player::smoke::ui_sample(); let lab_start_controls = std::time::Instant::now();\n        let fraction = (clock.time_ms"),
+          ("let fraction = (clock.time_ms", "let lab_start_controls = std::time::Instant::now();\n        let fraction = (clock.time_ms"),
           (f"        self.{control}(\n            status,", f"        let result = self.{control}(\n            status,"),
           ("DWRITE_TEXT_ALIGNMENT_TRAILING,\n        )\n", """DWRITE_TEXT_ALIGNMENT_TRAILING,
         );
-        crate::player::smoke::record(|t| t.cy_controls=crate::player::smoke::ui_sample()-ui_controls);
         crate::player::smoke::record(|t| t.controls = lab_start_controls.elapsed().as_nanos() as u64);
         result
 """),
