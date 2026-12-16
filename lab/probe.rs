@@ -575,11 +575,6 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         ]);
     }
     let mut recorded = 0;
-    let every = std::env::var_os("LAB_EVERY").is_some();
-    let audit = std::env::var_os("LAB_AUDIT").is_some();
-    p.display.audit_anchor = std::env::var_os("LAB_ANCHOR").is_some();
-    let mut issues = Vec::new();
-    let mut hashes = Vec::new();
     for (i, ms) in times.into_iter().enumerate() {
         if i >= extra && i < labels && (i - extra) % 7 == 0 {
             let (w, h) = sizes[(i - extra) / 7];
@@ -688,68 +683,6 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
                 );
             }
         }
-
-        if every {
-            use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
-            let before = read_proof(p)?;
-            let mut digest = [0u8; 32];
-            unsafe {
-                BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &before, &mut digest).ok()?;
-            }
-            hashes.push(
-                digest
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>(),
-            );
-            if audit {
-                p.display.audit_direct = true;
-                p.display.draw(p.window, Some(clock), display_status)?;
-                p.display.audit_direct = false;
-                let direct = read_proof(p)?;
-                if before != direct {
-                    let mut client = RECT::default();
-                    unsafe {
-                        GetClientRect(p.window, &mut client)?;
-                    }
-                    let w = client.right as usize;
-                    let mut changed = 0;
-                    let mut max_delta = 0;
-                    let mut bbox = [w, client.bottom as usize, 0, 0];
-                    let mut points = Vec::new();
-                    for (j, (a, b)) in before
-                        .chunks_exact(4)
-                        .zip(direct.chunks_exact(4))
-                        .enumerate()
-                    {
-                        if a != b {
-                            let (x, y) = (j % w, j / w);
-                            changed += 1;
-                            if points.len() < 5 {
-                                points.push((x, y, a[0], b[0]));
-                            }
-                            for (u, v) in a.iter().zip(b) {
-                                max_delta = max_delta.max(u.abs_diff(*v));
-                            }
-                            bbox = [
-                                bbox[0].min(x),
-                                bbox[1].min(y),
-                                bbox[2].max(x),
-                                bbox[3].max(y),
-                            ];
-                        }
-                    }
-                    issues.push(json!({"index":i,"ms":ms,"pixels":changed,"max":max_delta,"bbox":bbox,"points":points}));
-                }
-            }
-        }
-    }
-    if every {
-        fs::write(
-            dir.join("pixels.json"),
-            json!({"hashes":hashes,"diff":issues}).to_string(),
-        )
-        .unwrap();
     }
     out.flush().unwrap();
     csv(&dir.join("fixed.csv"), &trace);
