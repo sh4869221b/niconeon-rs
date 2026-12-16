@@ -471,10 +471,46 @@ fn surface_check(p: &mut Player, path: &Path, dir: &Path, managed: bool) -> Resu
     }
 }
 
+// WIC reference vs the texture actually kept by the player, after timing stops.
+fn compare_upload(p: &Player) -> Result<Value> {
+    let original = p.movie.as_ref().unwrap().video.surface.as_ref().unwrap();
+    let bitmap = p.display.frame.as_ref().unwrap();
+    let mut width = 0;
+    let mut height = 0;
+    let mut expected = vec![0u8; 1920 * 1080 * 4];
+    unsafe {
+        original.GetSize(&mut width, &mut height)?;
+        assert_eq!((width, height), (1920, 1080));
+        original.CopyPixels(std::ptr::null(), width * 4, &mut expected)?;
+        let got = texture_bytes(&bitmap.GetSurface()?.cast()?)?;
+        assert_eq!(got.len(), expected.len());
+        let differences = got
+            .iter()
+            .zip(expected.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        Ok(json!({"bytes":got.len(),"diff":differences,"path":p.display.probe_upload_path()}))
+    }
+}
+
+fn background(tint: [u8; 4]) -> Vec<u8> {
+    let mut pixels = tint.repeat(1920 * 1080);
+    if std::env::var_os("LAB_PATTERN").is_some() {
+        for (i, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+            let x = i % 1920;
+            let y = i / 1920;
+            pixel[0] = (tint[0] as usize + 3 * x + y).rem_euclid(184) as u8;
+            pixel[1] = (tint[1] as usize + 2 * y + 7 * x).rem_euclid(192) as u8;
+            pixel[2] = (tint[2] as usize + 11 * (x ^ y)).rem_euclid(168) as u8;
+        }
+    }
+    pixels
+}
+
 // Same synthetic background, status and media timestamps across builds, independent
 // of the scheduler and decoder. Never read back the swapchain in timed playback.
 fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()> {
-    let pixels = [83u8, 66, 39, 255].repeat(1920 * 1080);
+    let pixels = background([83u8, 66, 39, 255]);
     let bitmap = unsafe {
         let wic: IWICImagingFactory =
             CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
@@ -487,7 +523,7 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         )?
     };
     let alternate = if std::env::var_os("LAB_UPLOAD").is_some() {
-        let pixels = [162u8, 122, 89, 255].repeat(1920 * 1080);
+        let pixels = background([162u8, 122, 89, 255]);
         let image = unsafe {
             let wic: IWICImagingFactory =
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
@@ -523,9 +559,15 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
             times.extend([173, 2045, 2379, 3821, 4320, 6891, 7654]);
         }
     }
+    let labels = times.len();
+    if std::env::var_os("LAB_LABELS").is_some() {
+        times.extend([
+            0, 900, 1001, 59998, 60001, 3599999, 3600000, 3601000, 1000, 1000,
+        ]);
+    }
     let mut recorded = 0;
     for (i, ms) in times.into_iter().enumerate() {
-        if i >= extra && (i - extra) % 7 == 0 {
+        if i >= extra && i < labels && (i - extra) % 7 == 0 {
             let (w, h) = sizes[(i - extra) / 7];
             unsafe {
                 SetWindowPos(
@@ -554,9 +596,13 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         }
         let clock = Clock {
             time_ms: ms,
-            duration_ms: 8000,
-            paused: i >= last + 3,
-            ended: false,
+            duration_ms: if i >= labels { 3601000 } else { 8000 },
+            paused: if i >= labels {
+                i % 2 == 1
+            } else {
+                i >= last + 3
+            },
+            ended: i >= labels && ms == 3601000,
         };
         TIMES.set(Times::default());
         let started = Instant::now();
@@ -565,7 +611,18 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
                 .update_frame(if i % 2 == 0 { &bitmap } else { image })?;
             record(|t| t.upload = started.elapsed().as_nanos() as u64);
         }
-        p.display.draw(p.window, Some(clock), &p.status)?;
+        let display_status = if i >= labels {
+            [
+                "",
+                "sm9　コメントを取得中…",
+                "sm9　コメント 12,000 件",
+                "再生中　あいうえお　🌱　合成確認用",
+                "試験中の読み込み",
+            ][(i - labels) % 5]
+        } else {
+            &p.status
+        };
+        p.display.draw(p.window, Some(clock), display_status)?;
         let mut t = TIMES.get();
         t.render = started.elapsed().as_nanos() as u64;
         recorded += p.display.probe_commands();
@@ -748,6 +805,11 @@ fn profile_synthetic() -> Result<()> {
     });
     fs::write(dir.join("meta.json"), metadata.to_string()).unwrap();
     eprintln!("LAB {metadata}");
+    if std::env::var_os("LAB_PATTERN").is_some() {
+        let result =
+            compare_upload(&p).unwrap_or_else(|e| json!({"error":format!("{:08x}",e.code().0)}));
+        fs::write(dir.join("source.json"), result.to_string()).unwrap();
+    }
     if first.trace.is_some() {
         let proof =
             json!({"first":verify_live(&p,&first,&rows),"replay":verify_live(&p,&replay,&rows)});

@@ -121,6 +121,10 @@ def run(temp):
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
+                    if config.get("pattern", False):
+                        env["LAB_PATTERN"]="1"
+                    if config.get("labels", False):
+                        env["LAB_LABELS"]="1"
                     if config.get("surfaces", False):
                         env["LAB_SURFACES"] = "1"
                     if config.get("verify_live", False):
@@ -138,6 +142,11 @@ def run(temp):
                     print("START", label)
                     process(progs[tag], "player::smoke::profile_synthetic", "--exact",
                             "--ignored", "--nocapture", "--test-threads=1", env=env, timeout=120)
+                    if "LAB_PATTERN" in env and not "LAB_FIXED_ONLY" in env:
+                        source = json.loads((folder/"source.json").read_text())
+                        print("UPLOAD",label,source)
+                        if source.get("diff",0):
+                            raise RuntimeError("upload pixels differ")
                     if "LAB_SURFACES" in env:
                         transfers = json.loads((folder/"surfaces.json").read_text())
                         for sample in sorted(folder.glob("sample-*.raw")):

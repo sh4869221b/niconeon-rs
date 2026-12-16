@@ -30,6 +30,7 @@ def inject(root):
                 attributes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, device)?;
             }
             let engine = factory.CreateInstance(0, &attributes)?;"""),
+          ("    surface: Option<IWICBitmap>,", "    pub(super) surface: Option<IWICBitmap>,"),
           ("    engine: IMFMediaEngine,", "    pub(super) engine: IMFMediaEngine,"),
           ("            player.engine.Play()?;", """            let rate: f64 = std::env::var("LAB_RATE").unwrap().parse().unwrap();
             player.engine.SetDefaultPlaybackRate(rate)?;
@@ -55,6 +56,7 @@ def inject(root):
             });"""))
     control = "control" if "fn control(" in (root / "src/player/display.rs").read_text(encoding="utf-8") else "label"
     patch("src/player/display.rs",
+          ("    frame: Option<ID2D1Bitmap1>,", "    pub(super) frame: Option<ID2D1Bitmap1>,"),
           ("    timeline: Timeline<", "    pub(super) timeline: Timeline<"),
           ("let layout = writer", "crate::player::smoke::record(|t| t.shaped += 1);\n            let layout = writer"),
           *timer("advance", "let step = Timeline::<", "unsafe {\n            self.context\n                .PushAxisAlignedClip"),
@@ -77,7 +79,9 @@ def inject(root):
     else:
         count = '0'
         direct = ''
-    if "upload: Option<FrameUpload>" in display_text:
+    if "VecDeque<FrameUpload>" in display_text:
+        how = 'if self.upload.is_some() { "ring" } else { "fallback" }'
+    elif "upload: Option<FrameUpload>" in display_text:
         how = 'if self.upload.is_some() { "dynamic" } else { "fallback" }'
     elif "frame_bytes: Vec<u8>" in display_text:
         how = 'if !self.frame_bytes.is_empty() { "scratch" } else { "fallback" }'
