@@ -246,6 +246,9 @@ impl Display {
     }
 
     fn welcome(&self, w: f32, h: f32, s: f32, notice: &str) -> Result<()> {
+        unsafe {
+            self.context.Clear(Some(&color(INK)));
+        }
         let (x, y) = (w * 0.5, h * 0.5);
         let box_at =
             |l: f32, t: f32, r: f32, b: f32| rect(x + l * s, y + t * s, x + r * s, y + b * s);
@@ -292,7 +295,17 @@ impl Display {
 
     fn movie(&mut self, w: f32, h: f32, s: f32, clock: Clock, status: &str) -> Result<()> {
         let bottom = h - 50.0 * s;
-        self.fill(rect(0.0, 0.0, w, bottom), 0);
+        // Clear the video background once and paint only the small panel.
+        // Keep the original blend order at a fractional panel boundary.
+        let (background, area, foreground) = if bottom.fract() == 0.0 {
+            (0, rect(0.0, bottom, w, h), INK)
+        } else {
+            (INK, rect(0.0, 0.0, w, bottom), 0)
+        };
+        unsafe {
+            self.context.Clear(Some(&color(background)));
+        }
+        self.fill(area, foreground);
         if let Some(frame) = &self.frame {
             let native = unsafe { frame.GetPixelSize() };
             let zoom = (w / native.width as f32).min(bottom / native.height as f32);
@@ -417,7 +430,6 @@ impl Display {
         let s = dpi.min(w / 520.0).min(h / 300.0);
         unsafe {
             self.context.BeginDraw();
-            self.context.Clear(Some(&color(INK)));
         }
         let drawing = match clock {
             Some(clock) => self.movie(w, h, s, clock, status),
