@@ -13,11 +13,16 @@ use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::ValidateRect,
-    Media::{TIMERR_NOERROR, timeBeginPeriod, timeEndPeriod},
-    System::LibraryLoader::GetModuleHandleW,
+    System::{
+        LibraryLoader::GetModuleHandleW,
+        Threading::{
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW,
+            SYNCHRONIZATION_SYNCHRONIZE, SetWaitableTimer, TIMER_MODIFY_STATE,
+        },
+    },
     UI::{HiDpi::*, Input::KeyboardAndMouse::VK_SPACE, Shell::*, WindowsAndMessaging::*},
 };
-use windows::core::{Error, HSTRING, Result, w};
+use windows::core::{Error, HSTRING, Owned, Result, w};
 
 #[derive(Default)]
 struct Events {
@@ -135,31 +140,30 @@ struct Movie {
     pending: Option<Pending>,
 }
 
-// Let short waits complete more predictably while captions are moving.
-// Pair each successful request with one release, including on errors or exit.
+// Arm a one-shot timer only for visible, moving captions. A failed
+// request stays inactive until the next interval of caption playback.
 struct CaptionTimer {
-    active: bool,
+    source: Option<Owned<HANDLE>>,
     next: Instant,
 }
 
 impl CaptionTimer {
-    const PERIOD_MS: u32 = 1;
     const INTERVAL: Duration = Duration::from_nanos(16_666_667);
 
     fn request() -> Self {
+        let source = unsafe {
+            CreateWaitableTimerExW(
+                None,
+                None,
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                (TIMER_MODIFY_STATE | SYNCHRONIZATION_SYNCHRONIZE).0,
+            )
+            .ok()
+            .map(|handle| Owned::new(handle))
+        };
         Self {
-            active: unsafe { timeBeginPeriod(Self::PERIOD_MS) } == TIMERR_NOERROR,
+            source,
             next: Instant::now() + Self::INTERVAL,
-        }
-    }
-}
-
-impl Drop for CaptionTimer {
-    fn drop(&mut self) {
-        if self.active {
-            unsafe {
-                timeEndPeriod(Self::PERIOD_MS);
-            }
         }
     }
 }
@@ -313,7 +317,10 @@ impl Player {
     // input or a frame deadline so rendering time doesn't shift the next tick.
     fn next_message(&mut self) -> Result<Option<MSG>> {
         let mut msg = MSG::default();
-        if let Some(timer) = self.caption_timer.as_mut().filter(|timer| timer.active) {
+        if let Some(timer) = self.caption_timer.as_mut()
+            && let Some(source) = timer.source.as_ref()
+        {
+            let handle = **source;
             loop {
                 let now = Instant::now();
                 let due = timer.next <= now;
@@ -324,14 +331,25 @@ impl Player {
                         timer.next = now + CaptionTimer::INTERVAL;
                     }
                 } else {
-                    let wait = (timer.next - now).as_nanos().div_ceil(1_000_000) as u32;
+                    // Relative due times are negative 100 ns units.
+                    let delay = -((timer.next - now).as_nanos().div_ceil(100) as i64);
                     let signal = unsafe {
-                        MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+                        if SetWaitableTimer(handle, &delay, 0, None, None, false).is_err() {
+                            timer.source = None;
+                            break;
+                        }
+                        MsgWaitForMultipleObjectsEx(
+                            Some(&[handle]),
+                            50,
+                            QS_ALLINPUT,
+                            MWMO_INPUTAVAILABLE,
+                        )
                     };
-                    if signal == WAIT_TIMEOUT {
+                    if signal == WAIT_OBJECT_0 {
                         continue;
                     }
-                    if signal != WAIT_OBJECT_0 {
+                    if signal.0 != WAIT_OBJECT_0.0 + 1 {
+                        timer.source = None;
                         break;
                     }
                 }
