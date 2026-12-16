@@ -5,10 +5,10 @@
   },
   "repeats": 4,
   "scenes": [
-    "normal",
-    "dense",
-    "burst",
-    "none"
+    "mixed_540",
+    "shifts_1080",
+    "repeat_540",
+    "unique_1080"
   ],
   "rates": [
     1,
@@ -26,5 +26,10 @@
   ],
   "verify_live": true,
   "cross_clock": true,
-  "large": true
+  "views": {
+    "mixed_540": "960x590",
+    "shifts_1080": "1920x1130",
+    "repeat_540": "960x590",
+    "unique_1080": "1920x1130"
+  }
 }
