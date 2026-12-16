@@ -1,19 +1,25 @@
 {
   "variants": {
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "controls": "5921dcd608caccbbb82c564e14e5abf1b3e92c49"
+    "fine": "a2314193147a43d635fc10b05d0b47082b504041"
   },
-  "repeats": 3,
+  "repeats": 4,
   "scenes": [
-    "dense",
     "normal",
-    "burst"
+    "dense",
+    "burst",
+    "none"
   ],
   "rates": [
-    2,
-    1
+    1,
+    2
   ],
   "proof": true,
-  "labels": true,
-  "verify_live": true
+  "verify_live": true,
+  "scoped": [
+    "fine"
+  ],
+  "cycle": [
+    "normal"
+  ]
 }

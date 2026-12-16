@@ -104,7 +104,9 @@ def inject(root):
         dest.write("\n#[cfg(test)] mod reference;\n")
     player_text = (root / "src/player.rs").read_text(encoding="utf-8")
     paced = "false"
-    if "timer_unavailable: bool" in player_text:
+    if "caption_timer: Option<CaptionTimer>" in player_text:
+        paced = "self.caption_timer.as_ref().is_some_and(|timer|timer.0)"
+    elif "timer_unavailable: bool" in player_text:
         paced = "self.timer.is_some()"
     elif "frame_ready: Option<Owned<HANDLE>>" in display_text:
         paced = "self.display.frame_ready.is_some()"

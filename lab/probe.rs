@@ -213,6 +213,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         sizes: Vec::with_capacity(600),
     });
     let mut paced = 0usize;
+    let check_timer = std::env::var_os("LAB_SCOPED").is_some();
     let initial_cpu = cpu()?;
     let start = Instant::now();
     if !replay {
@@ -253,6 +254,14 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         {
             if p.pacing_active() {
                 paced += 1;
+            }
+            if check_timer {
+                assert_eq!(
+                    p.pacing_active(),
+                    !clock.paused && !clock.ended && !p.display.timeline.visible.is_empty(),
+                    "unexpected period at {}ms",
+                    clock.time_ms
+                );
             }
             if observed_rate == 0.0 && clock.time_ms >= 500 {
                 observed_rate = unsafe { movie.video.engine.GetPlaybackRate() };
@@ -840,6 +849,39 @@ fn profile_synthetic() -> Result<()> {
     }
     if std::env::var_os("LAB_PROOF").is_some() {
         proof(&mut p, &dir, rows, rate)?;
+    }
+    if std::env::var_os("LAB_CYCLE").is_some() {
+        assert!(!p.pacing_active());
+        let hwnd = p.window;
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None);
+        }
+        until(&mut p, |p, c| {
+            !c.ended && c.time_ms >= 400 && p.pacing_active()
+        })?;
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+        }
+        until(
+            &mut p,
+            |p, _| unsafe { IsIconic(p.window).as_bool() } && !p.pacing_active(),
+        )?;
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        until(&mut p, |p, _| p.pacing_active())?;
+        unsafe {
+            SendMessageW(hwnd, WM_LBUTTONUP, None, None);
+        }
+        until(&mut p, |_, c| c.paused)?;
+        assert!(!p.pacing_active());
+        unsafe {
+            SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None);
+        }
+        until(&mut p, |p, _| p.pacing_active())?;
+        p.reset();
+        assert!(!p.pacing_active());
+        fs::write(dir.join("cycle.json"),r#"{"ended":true,"minimized":true,"restored":true,"paused":true,"resumed":true,"cleared":true}"#).unwrap();
     }
     unsafe {
         DestroyWindow(p.window)?;

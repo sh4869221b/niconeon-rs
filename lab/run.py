@@ -121,6 +121,10 @@ def run(temp):
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
+                    if tag in config.get("scoped", []):
+                        env["LAB_SCOPED"]="1"
+                        if rep==1 and scene in config.get("cycle",[]) and rate==1:
+                            env["LAB_CYCLE"]="1"
                     if scene in config.get("views",{}):
                         env["LAB_VIEW"]=config["views"][scene]
                     if tag in config.get("period",{}):
