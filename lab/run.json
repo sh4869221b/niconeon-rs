@@ -1,35 +1,40 @@
 {
   "variants": {
-    "original": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b",
     "scheduled": "4e095fd6d91032b294ecffe4912aaf8ba40eac97",
-    "replay": "2e9635e2eb77352621652d9e79af671b32c9a05e"
+    "three": "4e095fd6d91032b294ecffe4912aaf8ba40eac97",
+    "bounded": "4e095fd6d91032b294ecffe4912aaf8ba40eac97"
   },
   "repeats": 3,
   "scenes": [
-    "normal_540",
-    "dense_540",
-    "burst_540",
-    "dense_1080",
-    "normal_1080",
-    "burst_1080"
+    "dense",
+    "normal"
   ],
   "rates": [
-    1,
-    2
+    2,
+    1
   ],
   "proof": true,
-  "views": {
-    "normal_540": "960x590",
-    "dense_540": "960x590",
-    "burst_540": "960x590",
-    "dense_1080": "1920x1130",
-    "normal_1080": "1920x1130",
-    "burst_1080": "1920x1130"
-  },
-  "fixed_only": true,
-  "overlay_only": true,
-  "recorded": [
-    "replay"
+  "large": true,
+  "balanced_order": true,
+  "scoped": [
+    "scheduled",
+    "three",
+    "bounded"
   ],
-  "balanced_order": true
+  "verify_live": true,
+  "queue": true,
+  "chain": {
+    "scheduled": [
+      2,
+      0
+    ],
+    "three": [
+      3,
+      0
+    ],
+    "bounded": [
+      3,
+      2
+    ]
+  }
 }
