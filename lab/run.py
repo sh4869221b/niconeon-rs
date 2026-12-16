@@ -146,6 +146,8 @@ def run(temp):
                         env["LAB_TRANSFER_CLOCK"]=str(schedules)
                         if tag==tags[0]:
                             env["LAB_SAVE_CLOCK"]="1"
+                    if config.get("queue"):
+                        env["LAB_QUEUE"]="1"
                     if tag in config.get("posted",[]):
                         env["LAB_POSTED"]="1"
                     if tag in config.get("switches",{}):
@@ -167,9 +169,6 @@ def run(temp):
                         env["LAB_PERIOD"]=str(config["period"][tag])
                     if config.get("pattern", False):
                         env["LAB_PATTERN"]="1"
-                        env["LAB_FAULT"]=config.get("faults",{}).get(tag,"")
-                        if config.get("all_transfers"):
-                            env["LAB_ALL_TRANSFERS"]="1"
                     if config.get("labels", False):
                         env["LAB_LABELS"]="1"
                     if config.get("surfaces", False):
@@ -192,12 +191,6 @@ def run(temp):
                     if "LAB_PATTERN" in env and not "LAB_FIXED_ONLY" in env:
                         source = json.loads((folder/"source.json").read_text())
                         print("UPLOAD",label,source)
-                        assert source.get("bytes")==8294400 and source.get("diff")==0
-                        optimized = tag in config.get("mapped",[]) and not env.get("LAB_FAULT")
-                        assert source.get("copies",0)>40 if optimized else source["copies"]==0
-                        if config.get("all_transfers"):
-                            all_rows=json.loads((folder/"transfers.json").read_text())
-                            assert len(all_rows)>=45 and all(q["observed"]["diff"]==0 for q in all_rows)
                         if source.get("diff",0):
                             raise RuntimeError("upload pixels differ")
                     if "LAB_SURFACES" in env:

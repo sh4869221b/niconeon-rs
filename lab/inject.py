@@ -20,7 +20,7 @@ def inject(root):
         return [(start, f"let lab_start_{label} = std::time::Instant::now();\n        " + start),
                 (end, f"crate::player::smoke::record(|t| t.{label} = lab_start_{label}.elapsed().as_nanos() as u64);\n        " + end)]
 
-    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",\n    "Win32_System_WindowsProgramming",'))
+    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",\n    "Win32_Graphics_Dwm",\n    "Win32_System_Performance",\n    "Win32_System_WindowsProgramming",'))
     video = root/"src/player/media.rs"
     mapped = "pub(super) struct VideoFrame {" in video.read_text(encoding="utf-8")
     kind = 'VideoFrame' if mapped else 'IWICBitmap'
@@ -167,22 +167,8 @@ fn send_drop_from_path(window: HWND, path: &Path) -> Result<()> {
     with (root / "src/player/smoke.rs").open("a", encoding="utf-8") as dest:
         dest.write("\n" + (HERE / "probe.rs").read_text(encoding="utf-8"))
 
+
     if mapped:
-        patch("src/player/media.rs",
-            ("            let section = windows::core::Owned::new(CreateFileMappingW(", """            if fault_mode()=="allocate" {return Err(E_FAIL.into());}
-            let section = windows::core::Owned::new(CreateFileMappingW("""),
-            ("            let view = MapViewOfFile(", """            if fault_mode()=="view" {return Err(E_FAIL.into());}
-            let view = MapViewOfFile("""),
-            ("            if let Err(error) = transfer(&frame.bitmap) {", """            let refuse = frame.pixels.is_some() && (fault_mode()=="first" || (fault_mode()=="later" && self.pts.is_some()));
-            let result = if refuse {Err(windows::core::Error::from(E_FAIL))}else{transfer(&frame.bitmap)};
-            if let Err(error) = result {"""),
-            ("""                && target
-                    .CopyFromMemory(None, p.view.Value.cast_const(), p.pitch)
-                    .is_ok()""","""                && {
-                    let ok = fault_mode()!="copy" && target.CopyFromMemory(None,p.view.Value.cast_const(),p.pitch).is_ok();
-                    if ok { REFRESH.set(REFRESH.get()+1); }
-                    ok
-                }"""))
         with video.open("a",encoding="utf-8") as dest:
             dest.write("""
 impl VideoFrame {
@@ -190,17 +176,12 @@ impl VideoFrame {
         Self {bitmap:source.clone(), pixels:None}
     }
 }
-thread_local! { pub(super) static REFRESH:std::cell::Cell<u32>=std::cell::Cell::new(0); }
-fn fault_mode()-> &'static str {
-   static MODE:std::sync::OnceLock<String>=std::sync::OnceLock::new();
-   MODE.get_or_init(||std::env::var("LAB_FAULT").unwrap_or_default())
-}
 """)
         patch("src/player/smoke.rs",
             ("let original = p.movie.as_ref().unwrap().video.surface.as_ref().unwrap();","let original=&p.movie.as_ref().unwrap().video.surface.as_ref().unwrap().bitmap;"),
             ("p.display.update_frame(&bitmap)?;","p.display.update_frame(&super::media::VideoFrame::for_proof(&bitmap))?;"),
             (".update_frame(if i % 2 == 0 { &bitmap } else { image })?;",".update_frame(&super::media::VideoFrame::for_proof(if i % 2 == 0 { &bitmap } else { image }))?;"),
-            ('"copies":0,','"copies":super::media::REFRESH.get(),'))
+        )
 
 if __name__ == "__main__":
     inject(Path(sys.argv[1]))

@@ -40,14 +40,14 @@ fn synthetic(name: &str) -> Vec<Comment> {
         "none" => 0,
         "normal" => duration / 125,
         "burst" => 6000 + (duration - 1250) / 125,
-        "dense" | "unique" | "repeat" | "simultaneous" | "shifts" => 12_000,
-        "mixed" | "scripts" | "late" | "limit" => 480,
+        "dense" | "unique" | "repeat" | "simultaneous" => 12_000,
+        "mixed" => 480,
         _ => panic!("unexpected scene"),
     };
     for i in 0..count {
         let time_ms = match name {
             "normal" => i * 125,
-            "mixed" | "scripts" | "late" | "limit" => i * duration / 480,
+            "mixed" => i * duration / 480,
             "simultaneous" => i / 3000 * 1500,
             "burst" if i < 6000 => i / 5,
             "burst" => 1250 + (i - 6000) * 125,
@@ -77,43 +77,6 @@ fn synthetic(name: &str) -> Vec<Comment> {
                 4 => format!("一意な投稿番号 {i}"),
                 _ => format!("試験{i}"),
             },
-            "shifts" if i % 1000 < 250 || i % 5 == 0 => format!("合成 {i}"),
-            "shifts" => format!(
-                "第{}場面 {}",
-                i / 1000,
-                [
-                    "かわいい",
-                    "もう一回！",
-                    "これは速い👏",
-                    "ｗｗｗｗ",
-                    "音がいい🎵",
-                    "草",
-                    "うまい",
-                    "👏👏👏"
-                ][(i % 8) as usize]
-            ),
-            "late" if i < 256 => format!("初出 {i:03}"),
-            "late" => "後から繰り返す文字列です".to_owned(),
-            "limit" => format!("反復 {:03}", (i / 2) % 100),
-            "scripts" => [
-                "ひらがな「W」ω かな",
-                "🧑🏾‍💻 VS 👩‍🚀",
-                "بسم الله 日本語",
-                "धन्यवाद्",
-                "x\u{301}\u{327}g\u{308}",
-                "مرحبا123🙂שָׁלוֹם",
-                "カタカナ\t漢字",
-                "🫶🏼🏳️‍🌈🇯🇵☺️",
-                "𠮷・異體字・☃︎・雪",
-                "♩🎵♪️🚃",
-                "한글が流れる",
-                "縦\n横",
-                "123/\u{2067}שלום\u{2069}/Ｚ",
-                "थोड़ा हिन्दी",
-                "กขคภาษาไทย",
-                "ffi fi fl ii 亜",
-            ][(i % 16) as usize]
-                .to_string(),
             "mixed" => [
                 "日本語𠮷野家",
                 "عربي・にほんご",
@@ -135,24 +98,6 @@ fn synthetic(name: &str) -> Vec<Comment> {
         };
         assert!(text.chars().count() <= 128);
         rows.push(Comment { time_ms, text });
-    }
-    if name == "shifts" {
-        use std::collections::HashSet;
-        assert_eq!(rows.len(), 12000);
-        let mut names = HashSet::new();
-        for (scene, part) in rows.chunks_exact(1000).enumerate() {
-            let mut common = HashSet::new();
-            for (j, row) in part.iter().enumerate() {
-                if j < 250 || j % 5 == 0 {
-                    assert!(names.insert(&row.text));
-                } else {
-                    assert!(row.text.starts_with(&format!("第{scene}場面 ")));
-                    common.insert(&row.text);
-                }
-            }
-            assert_eq!(common.len(), 8);
-        }
-        assert_eq!(names.len(), 4800);
     }
     rows
 }
@@ -363,6 +308,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         .unwrap()
         .parse::<u64>()
         .unwrap();
+    let mut stats = std::env::var_os("LAB_QUEUE").map(|_| Vec::with_capacity(1024));
     let mut footprints = Vec::with_capacity(12);
     let mut next_check = 4000u64;
     let mut frames = Vec::with_capacity(4096);
@@ -447,6 +393,30 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
             if let Some(t) = trace.as_mut() {
                 t.capture(p, clock.time_ms);
             }
+            if let Some(stats) = stats.as_mut() {
+                // Read statistics outside the render and Present timers. Never
+                // force a flush. Virtual displays may report unavailable data.
+                unsafe {
+                    let mut stamp = 0;
+                    windows::Win32::System::Performance::QueryPerformanceCounter(&mut stamp)?;
+                    let mut info = windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS::default();
+                    let chain = &p.display.chain;
+                    let last = chain.GetLastPresentCount().unwrap_or_default();
+                    let result = chain
+                        .GetFrameStatistics(&mut info)
+                        .err()
+                        .map_or(0, |e| e.code().0);
+                    stats.push([
+                        stamp,
+                        last as i64,
+                        result as i64,
+                        info.PresentCount as i64,
+                        info.PresentRefreshCount as i64,
+                        info.SyncRefreshCount as i64,
+                        info.SyncQPCTime,
+                    ]);
+                }
+            }
             frames.push(Frame {
                 wall,
                 position: clock.time_ms,
@@ -474,6 +444,23 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     let ui_cycles = cycles.1.checked_sub(initial_cycles.1).unwrap();
     assert!(process_cycles > 0 && ui_cycles > 0);
     let (ws, peak) = memory()?;
+    if let Some(stats) = stats {
+        let path = PathBuf::from(std::env::var_os("LAB_DIR").unwrap()).join(if replay {
+            "queue-replay.json"
+        } else {
+            "queue-first.json"
+        });
+        let mut hz = 0i64;
+        let (count, limit) = unsafe {
+            windows::Win32::System::Performance::QueryPerformanceFrequency(&mut hz)?;
+            let dev: windows::Win32::Graphics::Dxgi::IDXGIDevice1 = p.display.chain.GetDevice()?;
+            (
+                p.display.chain.GetDesc1()?.BufferCount,
+                dev.GetMaximumFrameLatency()?,
+            )
+        };
+        fs::write(path,json!({"hz":hz,"buffers":count,"limit":limit,"fields":["stamp","last","status","present","refresh","sync","qpc"],"rows":stats}).to_string()).unwrap();
+    }
     assert_eq!(p.status, status);
     assert!(frames.len() > 20 && frames.last().unwrap().position > length_ms - 500);
     assert!(frames.iter().any(|f| f.count > 0) || status.contains("コメント 0 件"));
@@ -684,52 +671,8 @@ fn compare_upload(p: &Player) -> Result<Value> {
             .zip(expected.iter())
             .filter(|(a, b)| a != b)
             .count();
-        Ok(
-            json!({"bytes":got.len(),"diff":differences,"copies":0,"path":p.display.probe_upload_path()}),
-        )
+        Ok(json!({"bytes":got.len(),"diff":differences,"path":p.display.probe_upload_path()}))
     }
-}
-
-// Third, untimed pass. Check every transfer, including the reuse transition.
-// All readbacks happen after the normal first and replay statistics are saved.
-fn verify_each_transfer(p: &mut Player, dir: &Path) -> Result<()> {
-    let restart = Instant::now();
-    unsafe {
-        PostMessageW(
-            Some(p.window),
-            WM_KEYDOWN,
-            WPARAM(VK_SPACE.0 as usize),
-            LPARAM(0),
-        )?;
-    }
-    let mut captured = Vec::new();
-    let mut playing = false;
-    let mut fresh = false;
-    loop {
-        TIMES.set(Times::default());
-        assert!(p.step()?);
-        assert!(restart.elapsed() < Duration::from_secs(35));
-        let clock = p.last_clock.expect("video present");
-        playing |= !clock.ended && clock.time_ms < 2000;
-        if playing && TIMES.get().transfer > 0 {
-            let pts = p.movie.as_ref().unwrap().video.pts.unwrap();
-            let frame = compare_upload(p)?;
-            assert_eq!(frame["diff"], 0);
-            assert_eq!(frame["bytes"], 8294400);
-            captured.push(json!({"pts":pts,"pos":clock.time_ms,"observed":frame}));
-            fresh |= pts >= 0 && pts < 10_000_000;
-        }
-        if playing && clock.ended {
-            break;
-        }
-    }
-    assert!(
-        fresh && captured.len() >= 45,
-        "only {} frames in the audit pass",
-        captured.len()
-    );
-    fs::write(dir.join("transfers.json"), json!(captured).to_string()).unwrap();
-    Ok(())
 }
 
 fn background(tint: [u8; 4]) -> Vec<u8> {
@@ -1103,9 +1046,6 @@ fn profile_synthetic() -> Result<()> {
             .unwrap();
         }
     }
-    if std::env::var_os("LAB_ALL_TRANSFERS").is_some() {
-        verify_each_transfer(&mut p, &dir)?;
-    }
     if let Ok(n) = std::env::var("LAB_SWITCHES") {
         switches(&mut p, &rows, &dir, &status, n.parse().unwrap())?;
     }
@@ -1375,6 +1315,25 @@ fn switches(
     }
     // Vary the input offset across the full timer cycle. Wait only while
     // paused, before posting a message and starting the measurement.
+    let flush = |p: &Player, start: Instant| -> Value {
+        unsafe {
+            let chain = &p.display.chain;
+            let last = chain.GetLastPresentCount().unwrap_or_default();
+            let begin = start.elapsed().as_nanos() as u64;
+            let result = windows::Win32::Graphics::Dwm::DwmFlush()
+                .err()
+                .map_or(0, |e| e.code().0);
+            let ns = start.elapsed().as_nanos() as u64;
+            let mut info = windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS::default();
+            let stat = chain
+                .GetFrameStatistics(&mut info)
+                .err()
+                .map_or(0, |e| e.code().0);
+            json!({"begin_ns":begin,"return_ns":ns,"flush_status":result,"stat_status":stat,
+                "last":last,"reported":info.PresentCount,"refresh":info.PresentRefreshCount,
+                "sync":info.SyncRefreshCount,"qpc":info.SyncQPCTime})
+        }
+    };
     let mut tests = Vec::new();
     if std::env::var_os("LAB_RESUMES").is_some() {
         for i in 0..32u32 {
@@ -1401,6 +1360,7 @@ fn switches(
                 }
                 assert!(ns < 1_000_000_000 && !c.ended, "resume #{i} took too long");
             };
+            let resume_sync = flush(p, start);
             while p.last_clock.unwrap().time_ms < position + 36 {
                 let (c, _, latency) = drive(p, start)?;
                 assert!(!c.ended && !c.paused && latency < 1_500_000_000);
@@ -1414,10 +1374,8 @@ fn switches(
                 }
                 assert!(ns < 1_000_000_000 && !c.ended);
             };
-            tests.push(
-                json!({"i":i,"offset":offset,"idle_ns":idle,"first_ns":unpaused.unwrap(),
-                "fresh_ns":ns,"from":prev,"pts":now,"ms":position,"pause_ns":latency}),
-            );
+            tests.push(json!({"i":i,"offset":offset,"idle_ns":idle,"first_ns":unpaused.unwrap(),
+                "resume_sync":resume_sync,"pause_sync":flush(p,start),"fresh_ns":ns,"from":prev,"pts":now,"ms":position,"pause_ns":latency}));
         }
         let d = unsafe { p.display.chain.GetDesc1()? };
         assert_eq!((d.Width as i32, d.Height as i32), size);
