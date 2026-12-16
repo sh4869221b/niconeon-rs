@@ -66,6 +66,7 @@ pub struct Display {
     writer: IDWriteFactory,
     brush: ID2D1SolidColorBrush,
     size: (u32, u32),
+    spare_buffer: bool,
     frame: Option<ID2D1Bitmap1>,
     timeline: Timeline<IDWriteTextLayout>,
 }
@@ -113,6 +114,7 @@ impl Display {
                 writer,
                 brush,
                 size: (0, 0),
+                spare_buffer: desc.BufferCount > 2,
                 frame: None,
                 timeline: Timeline::new(Vec::new()),
             })
@@ -136,7 +138,13 @@ impl Display {
                 )
             };
             // Zero preserves the current count, including an earlier fallback.
-            resize(0).or_else(|_| resize(2))?;
+            if let Err(error) = resize(0) {
+                if !self.spare_buffer {
+                    return Err(error);
+                }
+                resize(2)?;
+                self.spare_buffer = false;
+            }
             let surface: IDXGISurface = self.chain.GetBuffer(0)?;
             let target = self.context.CreateBitmapFromDxgiSurface(
                 &surface,
@@ -161,6 +169,11 @@ impl Display {
     pub fn clear_movie(&mut self) {
         self.frame = None;
         self.set_comments(Vec::new());
+    }
+
+    pub(super) fn can_pace_captions(&self) -> bool {
+        // A two-buffer fallback keeps the old timer behavior as well.
+        self.spare_buffer && !self.timeline.visible.is_empty()
     }
 
     pub fn set_comments(&mut self, rows: Vec<Comment>) {
