@@ -18,7 +18,6 @@ pub(super) struct Times {
     pub end: u64,
     pub present: u64,
     pub shaped: u64,
-    pub reused: u64,
 }
 
 thread_local! { static TIMES: Cell<Times> = Cell::new(Times::default()); }
@@ -36,13 +35,13 @@ fn synthetic(name: &str) -> Vec<Comment> {
         "normal" => 64,
         "burst" => 6054,
         "dense" | "unique" | "repeat" | "simultaneous" => 12_000,
-        "mixed" | "scripts" => 480,
+        "mixed" => 480,
         _ => panic!("unexpected scene"),
     };
     for i in 0..count {
         let time_ms = match name {
             "normal" => i * 125,
-            "mixed" | "scripts" => i * 8000 / 480,
+            "mixed" => i * 8000 / 480,
             "simultaneous" => i / 3000 * 1500,
             "burst" if i < 6000 => i / 5,
             "burst" => 1250 + (i - 6000) * 125,
@@ -72,25 +71,6 @@ fn synthetic(name: &str) -> Vec<Comment> {
                 4 => format!("一意な投稿番号 {i}"),
                 _ => format!("試験{i}"),
             },
-            "scripts" => [
-                "ひらがな「W」ω かな",
-                "🧑🏾‍💻 VS 👩‍🚀",
-                "بسم الله 日本語",
-                "धन्यवाद्",
-                "x\u{301}\u{327}g\u{308}",
-                "مرحبا123🙂שָׁלוֹם",
-                "カタカナ\t漢字",
-                "🫶🏼🏳️‍🌈🇯🇵☺️",
-                "𠮷・異體字・☃︎・雪",
-                "♩🎵♪️🚃",
-                "한글が流れる",
-                "縦\n横",
-                "123/\u{2067}שלום\u{2069}/Ｚ",
-                "थोड़ा हिन्दी",
-                "กขคภาษาไทย",
-                "ffi fi fl ii 亜",
-            ][(i % 16) as usize]
-                .to_string(),
             "mixed" => [
                 "日本語𠮷野家",
                 "عربي・にほんご",
@@ -232,6 +212,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         geometry: Vec::with_capacity(64000),
         sizes: Vec::with_capacity(600),
     });
+    let mut stats = std::env::var_os("LAB_QUEUE").map(|_| Vec::with_capacity(1024));
     let mut paced = 0usize;
     let check_timer = std::env::var_os("LAB_SCOPED").is_some();
     let initial_cpu = cpu()?;
@@ -293,6 +274,30 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
             if let Some(t) = trace.as_mut() {
                 t.capture(p, clock.time_ms);
             }
+            if let Some(stats) = stats.as_mut() {
+                // Read statistics outside the render and Present timers. Never
+                // force a flush. Virtual displays may report unavailable data.
+                unsafe {
+                    let mut stamp = 0;
+                    windows::Win32::System::Performance::QueryPerformanceCounter(&mut stamp)?;
+                    let mut info = windows::Win32::Graphics::Dxgi::DXGI_FRAME_STATISTICS::default();
+                    let chain = &p.display.chain;
+                    let last = chain.GetLastPresentCount().unwrap_or_default();
+                    let result = chain
+                        .GetFrameStatistics(&mut info)
+                        .err()
+                        .map_or(0, |e| e.code().0);
+                    stats.push([
+                        stamp,
+                        last as i64,
+                        result as i64,
+                        info.PresentCount as i64,
+                        info.PresentRefreshCount as i64,
+                        info.SyncRefreshCount as i64,
+                        info.SyncQPCTime,
+                    ]);
+                }
+            }
             frames.push(Frame {
                 wall,
                 position: clock.time_ms,
@@ -309,6 +314,23 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     let wall_ns = start.elapsed().as_nanos() as u64;
     let cpu_ns = cpu()? - initial_cpu;
     let (ws, peak) = memory()?;
+    if let Some(stats) = stats {
+        let path = PathBuf::from(std::env::var_os("LAB_DIR").unwrap()).join(if replay {
+            "queue-replay.json"
+        } else {
+            "queue-first.json"
+        });
+        let mut hz = 0i64;
+        let (count, limit) = unsafe {
+            windows::Win32::System::Performance::QueryPerformanceFrequency(&mut hz)?;
+            let dev: windows::Win32::Graphics::Dxgi::IDXGIDevice1 = p.display.chain.GetDevice()?;
+            (
+                p.display.chain.GetDesc1()?.BufferCount,
+                dev.GetMaximumFrameLatency()?,
+            )
+        };
+        fs::write(path,json!({"hz":hz,"buffers":count,"limit":limit,"fields":["stamp","last","status","present","refresh","sync","qpc"],"rows":stats}).to_string()).unwrap();
+    }
     assert_eq!(p.status, status);
     assert!(frames.len() > 20 && frames.last().unwrap().position > 7500);
     assert!(frames.iter().any(|f| f.count > 0) || status.contains("コメント 0 件"));
@@ -573,14 +595,6 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
     let mut out = BufWriter::new(fs::File::create(dir.join("geometry.txt")).unwrap());
     let mut trace = Vec::new();
     let mut times: Vec<_> = (0..480 / rate).map(|i| i * rate * 1000 / 60).collect();
-    let phases = std::env::var_os("LAB_PHASES").is_some();
-    let extra_start = times.len();
-    if phases {
-        times.extend(160..544);
-        times.extend(1724..1924);
-        times.extend(3920..4160);
-        times.extend((0..97).map(|i| 5200 + i * 23));
-    }
     let last = times.len();
     times.extend([7999, 8000, 80, 1300, 1300, 3999, 4000, 6456, 5400, 7950]);
     let extra = times.len();
@@ -603,33 +617,7 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         ]);
     }
     let mut recorded = 0;
-    let mut reused = 0;
-    let mut all_visible = 0;
-    let every = std::env::var_os("LAB_EVERY").is_some();
-    let audit = std::env::var_os("LAB_AUDIT").is_some();
-    p.display.audit_anchor = std::env::var_os("LAB_ANCHOR").is_some();
-    let mut issues = Vec::new();
-    let mut hashes = Vec::new();
     for (i, ms) in times.into_iter().enumerate() {
-        if phases
-            && (extra_start + 10..extra_start + 200).contains(&i)
-            && (i - extra_start) % 37 == 0
-        {
-            // Move the letterbox while keeping the picture width fixed.
-            let mut rect = RECT::default();
-            unsafe {
-                GetWindowRect(p.window, &mut rect)?;
-                SetWindowPos(
-                    p.window,
-                    None,
-                    0,
-                    0,
-                    rect.right - rect.left,
-                    rect.bottom - rect.top + 7,
-                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                )?;
-            }
-        }
         if i >= extra && i < labels && (i - extra) % 7 == 0 {
             let (w, h) = sizes[(i - extra) / 7];
             unsafe {
@@ -689,8 +677,6 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         let mut t = TIMES.get();
         t.render = started.elapsed().as_nanos() as u64;
         recorded += p.display.probe_commands();
-        reused += t.reused;
-        all_visible += p.display.timeline.visible.len();
         let lines = &p.display.timeline.visible;
         trace.push(Frame {
             wall: 0,
@@ -739,73 +725,12 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
                 );
             }
         }
-
-        if every {
-            use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
-            let before = read_proof(p)?;
-            let mut digest = [0u8; 32];
-            unsafe {
-                BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &before, &mut digest).ok()?;
-            }
-            hashes.push(
-                digest
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>(),
-            );
-            if audit {
-                p.display.audit_direct = true;
-                p.display.draw(p.window, Some(clock), display_status)?;
-                p.display.audit_direct = false;
-                let direct = read_proof(p)?;
-                if before != direct {
-                    let mut client = RECT::default();
-                    unsafe {
-                        GetClientRect(p.window, &mut client)?;
-                    }
-                    let w = client.right as usize;
-                    let mut changed = 0;
-                    let mut max_delta = 0;
-                    let mut bbox = [w, client.bottom as usize, 0, 0];
-                    let mut points = Vec::new();
-                    for (j, (a, b)) in before
-                        .chunks_exact(4)
-                        .zip(direct.chunks_exact(4))
-                        .enumerate()
-                    {
-                        if a != b {
-                            let (x, y) = (j % w, j / w);
-                            changed += 1;
-                            if points.len() < 5 {
-                                points.push((x, y, a[0], b[0]));
-                            }
-                            for (u, v) in a.iter().zip(b) {
-                                max_delta = max_delta.max(u.abs_diff(*v));
-                            }
-                            bbox = [
-                                bbox[0].min(x),
-                                bbox[1].min(y),
-                                bbox[2].max(x),
-                                bbox[3].max(y),
-                            ];
-                        }
-                    }
-                    issues.push(json!({"index":i,"ms":ms,"pixels":changed,"max":max_delta,"bbox":bbox,"points":points}));
-                }
-            }
-        }
-    }
-    if every {
-        fs::write(
-            dir.join("pixels.json"),
-            json!({"hashes":hashes,"diff":issues}).to_string(),
-        )
-        .unwrap();
     }
     out.flush().unwrap();
     csv(&dir.join("fixed.csv"), &trace);
     let (ws, peak) = memory()?;
-    let extra = json!({"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded,"visible":all_visible,"reused":reused});
+    let extra =
+        json!({"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded});
     fs::write(dir.join("post.json"), extra.to_string()).unwrap();
     Ok(())
 }
