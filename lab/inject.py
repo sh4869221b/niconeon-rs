@@ -38,8 +38,6 @@ def inject(root):
             player.engine.Play()?;"""),
           *timer("transfer", "self.engine\n                .TransferVideoFrame(", "self.pts = Some(pts);"))
     patch("src/player.rs",
-          ("let events = EVENTS.take();", """let events = EVENTS.take();
-        if events.toggle || events.open.is_some() { smoke::event_consumed(); }"""),
           ("        WM_DROPFILES => {", """        WM_GETMINMAXINFO => unsafe {
             // Let the lab back buffer exceed the remote desktop's tracking bounds.
             let limits = &mut *(lp.0 as *mut MINMAXINFO);
@@ -73,6 +71,17 @@ def inject(root):
           *timer("end", "unsafe {\n            self.context.EndDraw", "drawing?;"))
     display = root / "src/player/display.rs"
     display_text = display.read_text(encoding="utf-8")
+    if "let create = |desc: &DXGI_SWAP_CHAIN_DESC1| {" in display_text:
+        patch("src/player/display.rs",
+              ("let create = |desc: &DXGI_SWAP_CHAIN_DESC1| {", """let create = |desc: &DXGI_SWAP_CHAIN_DESC1| {
+                if desc.BufferCount==3 && std::env::var("LAB_FAULT").as_deref()==Ok("create") {
+                    return Err(windows::Win32::Foundation::E_OUTOFMEMORY.into());
+                }"""),
+              ("let resize = |count| {", """let resize = |count| {
+                if count==0 && self.size!=(0,0) && self.chain.GetDesc1()?.BufferCount==3 && (std::env::var("LAB_FAULT").as_deref()==Ok("resize")
+                    || std::env::var("LAB_FAULT").as_deref()==Ok("late") && !self.timeline.visible.is_empty()) {
+                    return Err(windows::Win32::Foundation::E_OUTOFMEMORY.into());
+                }"""))
     if "struct Caption {" in display_text:
         patch("src/player/display.rs", ("struct Caption {", "pub(super) struct Caption {"))
     if "if let Some(runs) = cache {" in display_text:
@@ -108,11 +117,13 @@ def inject(root):
     with (root / "src/player.rs").open("a", encoding="utf-8") as dest:
         dest.write("\n#[cfg(test)] mod reference;\n")
     player_text = (root / "src/player.rs").read_text(encoding="utf-8")
+    if "timeBeginPeriod(Self::PERIOD_MS)" in player_text:
+        patch("src/player.rs",
+              ("unsafe { timeBeginPeriod(Self::PERIOD_MS) }", "smoke::request_resolution(Self::PERIOD_MS)"),
+              ("unsafe {\n                timeEndPeriod(Self::PERIOD_MS);\n            }", "smoke::release_resolution(Self::PERIOD_MS);"))
     paced = "false"
     if "caption_timer: Option<CaptionTimer>" in player_text:
         field = "active" if "struct CaptionTimer {" in player_text else "0"
-        if "source: Option<Owned<HANDLE>>" in player_text:
-            field = "source.is_some()"
         paced = "self.caption_timer.as_ref().is_some_and(|timer|timer." + field + ")"
     elif "timer_unavailable: bool" in player_text:
         paced = "self.timer.is_some()"
@@ -144,14 +155,6 @@ impl Display {
           ("self.visible.push(Line {", "self.visible.push(Line {\n                    index: (self.next + offset) as u32,"),
           ("    start: u64,\n    width: f32,", "    pub(crate) start: u64,\n    pub(crate) width: f32,"))
     patch("src/player/smoke.rs",
-          ("SendMessageW(window, WM_DROPFILES, Some(WPARAM(block.0 as usize)), None);", """if std::env::var_os("LAB_POSTED").is_some() {
-            if let Err(err) = PostMessageW(Some(window), WM_DROPFILES, WPARAM(block.0 as usize), LPARAM(0)) {
-                DragFinish(HDROP(block.0 as *mut _));
-                return Err(err);
-            }
-        } else {
-            SendMessageW(window, WM_DROPFILES, Some(WPARAM(block.0 as usize)), None);
-        }"""),
           ("    let wide: Vec<u16> = path.as_os_str()", """    send_drop_from_path(window, &path)
 }
 

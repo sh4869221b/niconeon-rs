@@ -1,31 +1,29 @@
 {
   "variants": {
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
+    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "create": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "resize": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "late": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "denied": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
   },
-  "repeats": 4,
+  "repeats": 1,
   "scenes": [
-    "normal",
-    "dense",
-    "burst",
-    "none"
+    "dense"
   ],
   "rates": [
-    1,
-    2
+    1
   ],
   "proof": true,
-  "balanced_order": true,
-  "posted": [
-    "gate",
-    "joint"
-  ],
+  "large": true,
+  "edges": true,
   "verify_live": true,
-  "scoped": [
-    "joint"
-  ],
-  "cycle": [
-    "normal"
-  ],
-  "large": false
+  "faults": {
+    "gate": "base",
+    "joint": "none",
+    "create": "create",
+    "resize": "resize",
+    "late": "late",
+    "denied": "period"
+  }
 }

@@ -131,13 +131,7 @@ def run(temp):
                     folder.mkdir()
                     env = dict(os.environ, LAB_DIR=str(folder), LAB_CLIP=str(CLIP),
                                LAB_RATE=str(rate), LAB_SCENE=scene)
-                    if tag in config.get("posted",[]):
-                        env["LAB_POSTED"]="1"
-                    if tag in config.get("switches",{}):
-                        assert rate==1 and not config.get("fixed_only") and not config.get("cycle")
-                        env["LAB_SWITCHES"]=str(config["switches"][tag])
-                        if config.get("resumes"):
-                            env["LAB_RESUMES"]="1"
+                    env["LAB_FAULT"]=config["faults"][tag]
                     if "timer_probe_ms" in config:
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
@@ -188,13 +182,7 @@ def run(temp):
                         passed=json.loads((folder/"verified.json").read_text())
                         for attempt,meta in passed.items():
                             print("VERIFIED",label,attempt,meta["frames"],meta["lines"],meta["distinct"])
-                    if "LAB_SWITCHES" in env:
-                        audit=json.loads((folder/"switches.json").read_text())
-                        assert len(audit["events"])==31
-                        if config.get("resumes"):
-                            cases=json.loads((folder/"resumes.json").read_text())
-                            assert len(cases)==32 and all(t["pts"]>t["from"] and t["fresh_ns"]>=t["first_ns"] for t in cases)
-                        print("SWITCH",label,audit["buffers"],audit["geometry"]["frames"])
+                    print("BUFFERS",label,(folder/"buffers.json").read_text())
                     summary = {}
                     for path in sorted(folder.glob("*.csv")):
                         summary[path.stem] = stats(path)
