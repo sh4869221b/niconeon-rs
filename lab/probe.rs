@@ -847,6 +847,9 @@ fn profile_synthetic() -> Result<()> {
             json!({"first":verify_live(&p,&first,&rows),"replay":verify_live(&p,&replay,&rows)});
         fs::write(dir.join("verified.json"), proof.to_string()).unwrap();
     }
+    if let Ok(n) = std::env::var("LAB_SWITCHES") {
+        switches(&mut p, &rows, &dir, &status, n.parse().unwrap())?;
+    }
     if std::env::var_os("LAB_PROOF").is_some() {
         proof(&mut p, &dir, rows, rate)?;
     }
@@ -888,5 +891,237 @@ fn profile_synthetic() -> Result<()> {
     }
     drop(p);
     fs::remove_file(path).unwrap();
+    Ok(())
+}
+
+// Exercise the release player's messages and actual MF transfers after
+// the initial playback and EOF replay measurements. Seeking is lab-only.
+fn switches(
+    p: &mut Player,
+    rows: &[Comment],
+    dir: &Path,
+    status: &str,
+    expected: u32,
+) -> Result<()> {
+    let hwnd = p.window;
+    let post_key = || unsafe {
+        PostMessageW(
+            Some(hwnd),
+            WM_KEYDOWN,
+            WPARAM(VK_SPACE.0 as usize),
+            LPARAM(0),
+        )
+    };
+    let post_mouse = || unsafe { PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), LPARAM(0)) };
+    let set_size = |w: i32, h: i32| -> Result<()> {
+        unsafe {
+            let mut client = RECT::default();
+            GetClientRect(hwnd, &mut client)?;
+            let mut wnd = RECT::default();
+            GetWindowRect(hwnd, &mut wnd)?;
+            SetWindowPos(
+                hwnd,
+                None,
+                0,
+                0,
+                w + wnd.right - wnd.left - client.right,
+                h + wnd.bottom - wnd.top - client.bottom,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+        }
+    };
+    let original = unsafe { p.display.chain.GetDesc1()? };
+    let size = (original.Width as i32, original.Height as i32);
+    assert_eq!(original.BufferCount, expected);
+    let mut samples = Pass {
+        frames: Vec::new(),
+        trace: Some(LiveTrace {
+            geometry: Vec::with_capacity(80000),
+            sizes: Vec::with_capacity(500),
+        }),
+        meta: Value::Null,
+    };
+    let mut events = Vec::new();
+    let begin = Instant::now();
+    let pts = |p: &Player| p.movie.as_ref().unwrap().video.pts.unwrap();
+    let mut drive = |p: &mut Player, start: Instant| -> Result<(Clock, Times, u64)> {
+        TIMES.set(Times::default());
+        assert!(p.step()?);
+        let ns = start.elapsed().as_nanos() as u64;
+        let c = p.last_clock.unwrap();
+        let t = TIMES.get();
+        if t.render > 0 {
+            samples.trace.as_mut().unwrap().capture(p, c.time_ms);
+            samples.frames.push(Frame {
+                wall: begin.elapsed().as_nanos() as u64,
+                position: c.time_ms,
+                pts: pts(p),
+                count: p.display.timeline.visible.len(),
+                ready: p.status == status,
+                t,
+            });
+        }
+        assert!(
+            begin.elapsed() < Duration::from_secs(40),
+            "transition diagnostic timed out"
+        );
+        Ok((c, t, ns))
+    };
+    let first = pts(p);
+    assert!(p.last_clock.unwrap().ended);
+    for round in 0..4u32 {
+        // Give the moving image time to advance before pausing it.
+        if round == 0 {
+            let start = Instant::now();
+            post_key()?;
+            loop {
+                let (c, t, ns) = drive(p, start)?;
+                if t.transfer > 0 && pts(p) != first && pts(p) < 10_000_000 && !c.ended && !c.paused
+                {
+                    events.push(json!({"op":"restart","round":round,"ns":ns,"from":first,"pts":pts(p),"ms":c.time_ms}));
+                    break;
+                }
+                assert!(ns < 4_000_000_000, "fresh restart frame missing");
+            }
+        }
+        let pos = p.last_clock.unwrap().time_ms;
+        let start = Instant::now();
+        while p.last_clock.unwrap().time_ms < pos + 250 {
+            let (_, _, ns) = drive(p, start)?;
+            assert!(ns < 2_000_000_000);
+        }
+        let start = Instant::now();
+        post_mouse()?;
+        loop {
+            let (c, t, ns) = drive(p, start)?;
+            if c.paused && t.render > 0 {
+                events
+                    .push(json!({"op":"pause","round":round,"ns":ns,"pts":pts(p),"ms":c.time_ms}));
+                break;
+            }
+            assert!(ns < 2_000_000_000);
+        }
+        let settle = Instant::now();
+        while settle.elapsed() < Duration::from_millis(130) {
+            let (c, _, _) = drive(p, settle)?;
+            assert!(c.paused && !c.ended);
+        }
+        if round == 1 || round == 2 {
+            let dest = if round == 1 { 1500u64 } else { 2700u64 };
+            let prior = pts(p);
+            let start = Instant::now();
+            unsafe {
+                p.movie
+                    .as_ref()
+                    .unwrap()
+                    .video
+                    .engine
+                    .SetCurrentTime(dest as f64 / 1000.0)?;
+            }
+            loop {
+                let (c, t, ns) = drive(p, start)?;
+                let actual = pts(p);
+                if t.transfer > 0
+                    && actual != prior
+                    && c.paused
+                    && actual.abs_diff(dest as i64 * 10000) < 1_000_000
+                {
+                    events.push(json!({"op":"paused_seek","round":round,"ns":ns,"from":prior,"target_ms":dest,"pts":actual,"ms":c.time_ms}));
+                    break;
+                }
+                assert!(
+                    ns < 3_000_000_000,
+                    "paused seek missing fresh PTS for {dest}ms: {actual}, {c:?}"
+                );
+            }
+            let saved = pts(p);
+            for (i, (w, h)) in [
+                (1280, 770),
+                (1920, 1130),
+                (1279, 769),
+                (813, 740),
+                (1600, 950),
+                (960, 590),
+                (729, 481),
+                size,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let start = Instant::now();
+                set_size(w, h)?;
+                loop {
+                    let (c, t, ns) = drive(p, start)?;
+                    if t.render != 0 {
+                        let actual = unsafe { p.display.chain.GetDesc1()? };
+                        assert_eq!((actual.Width as i32, actual.Height as i32), (w, h));
+                        assert_eq!(actual.BufferCount, expected);
+                        assert!(c.paused && !c.ended);
+                        assert_eq!(pts(p), saved);
+                        events.push(json!({"op":"resize","round":round,"ns":ns,"i":i,"width":w,"height":h,"count":actual.BufferCount,
+                            "pts":pts(p),"ms":c.time_ms,"visible":p.display.timeline.visible.len(),"render_ns":t.render,"present_ns":t.present}));
+                        break;
+                    }
+                    assert!(ns < 2_000_000_000);
+                }
+            }
+        }
+        let prior = pts(p);
+        let start = Instant::now();
+        post_key()?;
+        loop {
+            let (c, t, ns) = drive(p, start)?;
+            let actual = pts(p);
+            if t.transfer > 0 && actual > prior && !c.paused && !c.ended {
+                events.push(
+                    json!({"op":if round==1||round==2 {"resume_after_size"} else {"resume"},
+                    "round":round,"ns":ns,"from":prior,"pts":actual,"ms":c.time_ms}),
+                );
+                break;
+            }
+            assert!(ns < 3_000_000_000, "resume missing fresh PTS");
+        }
+        let dest = [4200u64, 5000, 3800, 1000][round as usize];
+        let prior = pts(p);
+        let start = Instant::now();
+        unsafe {
+            p.movie
+                .as_ref()
+                .unwrap()
+                .video
+                .engine
+                .SetCurrentTime(dest as f64 / 1000.0)?;
+        }
+        loop {
+            let (c, t, ns) = drive(p, start)?;
+            let actual = pts(p);
+            if t.transfer > 0
+                && actual != prior
+                && !c.paused
+                && !c.ended
+                && actual.abs_diff(dest as i64 * 10000) < 5_000_000
+            {
+                events.push(json!({"op":"playing_seek","round":round,"ns":ns,"from":prior,"target_ms":dest,"pts":actual,"ms":c.time_ms}));
+                break;
+            }
+            assert!(
+                ns < 3_000_000_000,
+                "playing seek missing new PTS at {dest}ms"
+            );
+        }
+    }
+    post_mouse()?;
+    while !p.last_clock.unwrap().paused {
+        drive(p, begin)?;
+    }
+    let checked = verify_live(p, &samples, rows);
+    let (_, peak) = memory()?;
+    fs::write(
+        dir.join("switches.json"),
+        json!({"events":events,"initial":size,"buffers":expected,
+        "geometry":checked,"peak_ws":peak})
+        .to_string(),
+    )
+    .unwrap();
     Ok(())
 }
