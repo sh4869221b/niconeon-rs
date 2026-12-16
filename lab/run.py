@@ -1,0 +1,147 @@
+"""Explicitly invoked Windows experiment. Compare release test binaries on one runner."""
+import csv
+import hashlib
+import json
+import math
+import os
+import platform
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from inject import inject
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+OUT = ROOT / "samples"
+CLIP = HERE / "clock1080.mp4"
+
+
+def process(*args, cwd=ROOT, capture=False, **kwargs):
+    result = subprocess.run(args, cwd=cwd, text=True, encoding="utf-8", check=True,
+                            stdout=subprocess.PIPE if capture else None, **kwargs)
+    return result.stdout.strip() if capture else None
+
+
+def sha(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def save(path, data):
+    path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def build(temp, tag, ref):
+    if not re.fullmatch("[A-Za-z0-9_-]+", tag) or not re.fullmatch("[a-f0-9]{40}", ref):
+        raise ValueError((tag, ref))
+    src = temp / tag
+    process("git", "worktree", "add", "--detach", str(src), ref)
+    if process("git", "rev-parse", "HEAD", cwd=src, capture=True) != ref:
+        raise RuntimeError("checkout mismatch")
+    inject(src)
+    env = dict(os.environ, CARGO_TARGET_DIR=str(temp / "build"))
+    if (temp / "build").exists():
+        process("cargo", "clean", "-p", "niconeon-rs", "--release", cwd=src, env=env)
+    stream = process("cargo", "test", "--no-run", "--release", "--locked",
+                     "--message-format=json-render-diagnostics", cwd=src, env=env, capture=True)
+    artifacts = [json.loads(line) for line in stream.splitlines()]
+    [exe] = [a["executable"] for a in artifacts if a.get("executable") and a.get("profile", {}).get("test")]
+    target = temp / f"{tag}.exe"
+    shutil.copy2(exe, target)
+    print("BUILD", tag, ref, sha(target))
+    return target
+
+
+def timing(xs):
+    xs = sorted(xs)
+    if not xs:
+        return None
+    return [len(xs), *(round(v / 1e6, 4) for v in (
+        statistics.mean(xs), statistics.median(xs), xs[math.ceil(.95*len(xs))-1],
+        xs[math.ceil(.99*len(xs))-1], xs[-1]))]
+
+
+def stats(path):
+    with path.open() as f:
+        rows = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(f)]
+    summary = {k: timing([r[k] for r in rows if r[k] > 0]) for k in
+               ("render", "transfer", "upload", "advance", "ink", "controls", "end", "present")}
+    summary["captions"] = timing([r["advance"] + r["ink"] for r in rows])
+    summary["video_work"] = timing([r["transfer"] + r["upload"] for r in rows if r["transfer"]])
+    summary["visible_avg"] = round(statistics.mean(r["visible"] for r in rows), 3)
+    summary["visible_max"] = max(r["visible"] for r in rows)
+    if path.stem != "fixed":
+        summary["first_video"] = round(rows[0]["wall"] / 1e6, 3)
+        summary["ready"] = round(next((r["wall"] / 1e6 for r in rows if r["ready"]), -1), 3)
+        summary["first_caption"] = round(next((r["wall"] / 1e6 for r in rows if r["visible"]), -1), 3)
+        summary["wall"] = timing([b["wall"] - a["wall"] for a,b in zip(rows,rows[1:])])
+        video = [r for i,r in enumerate(rows) if i == 0 or r["pts"] != rows[i-1]["pts"]]
+        summary["video_dt"] = timing([b["wall"] - a["wall"] for a,b in zip(video,video[1:])])
+        summary["caption_dt"] = timing([b["wall"] - a["wall"] for a,b in zip(rows,rows[1:])
+                                        if a["visible"] and b["visible"] and a["ms"] != b["ms"]])
+    return summary
+
+
+def run(temp):
+    config = json.loads((HERE / "run.json").read_text())
+    variants = config["variants"]
+    if sha(CLIP) != "399e028cce19abf2771f128a08ea864711a8f798efa1a981c96b9dc98b042195":
+        raise ValueError("wrong synthetic clip")
+    OUT.mkdir(exist_ok=False)
+    host = {"config":config, "run":os.getenv("GITHUB_RUN_ID"), "image":os.getenv("ImageVersion"),
+            "os":platform.platform(), "cpu":platform.processor(), "logical":os.cpu_count(),
+            "rustc":process("rustc", "-Vv", capture=True), "clip":sha(CLIP),
+            "lab":process("git","rev-parse","HEAD",capture=True)}
+    save(OUT / "config.json", host)
+    print(json.dumps(host))
+    progs = {tag:build(temp,tag,sha) for tag,sha in variants.items()}
+    proofs = {}
+    mismatches = []
+    for rep in range(1, 1 + config["repeats"]):
+        for scene in config["scenes"]:
+            for rate in config["rates"]:
+                tags = list(progs)
+                if rep % 2 == 0:
+                    tags.reverse()
+                for tag in tags:
+                    label = f"{tag}-{scene}-{rate}-{rep}"
+                    folder = OUT / label
+                    folder.mkdir()
+                    env = dict(os.environ, LAB_DIR=str(folder), LAB_CLIP=str(CLIP),
+                               LAB_RATE=str(rate), LAB_SCENE=scene)
+                    if rep == 1 and config.get("proof", True):
+                        env["LAB_PROOF"] = "1"
+                    print("START", label)
+                    process(progs[tag], "player::smoke::profile_synthetic", "--exact",
+                            "--ignored", "--nocapture", "--test-threads=1", env=env, timeout=120)
+                    summary = {}
+                    for path in sorted(folder.glob("*.csv")):
+                        summary[path.stem] = stats(path)
+                        print("TIMES", label, path.stem, json.dumps(summary[path.stem], separators=(",",":")))
+                    if not all(x in summary for x in ("first", "replay")):
+                        raise RuntimeError("missing playback data")
+                    save(folder / "stats.json", summary)
+                    if "LAB_PROOF" in env:
+                        digests = {"geometry":sha(folder / "geometry.txt")}
+                        for frame in sorted(folder.glob("*.bgra")):
+                            digests[frame.name] = sha(frame)
+                            frame.unlink()
+                        if len(digests) < 20:
+                            raise RuntimeError("missing readbacks")
+                        save(folder / "proof.json", digests)
+                        key = (scene,rate)
+                        reference = proofs.setdefault(key, digests)
+                        if reference != digests:
+                            mismatches.append((label,[k for k in digests if digests[k] != reference.get(k)]))
+                        print("PROOF",label,len(digests)-1,"frames",digests["geometry"],"matches",reference == digests)
+    save(OUT / "mismatches.json", mismatches)
+    if mismatches:
+        raise RuntimeError(mismatches)
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory(prefix="nico-") as work:
+        run(Path(work))

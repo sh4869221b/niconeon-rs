@@ -1,0 +1,41 @@
+name: Manual synthetic playback samples
+on:
+  push:
+    branches: [perf/danmaku-probe-20261216]
+    paths: [lab/run.json]
+
+permissions:
+  contents: read
+
+jobs:
+  playback:
+    if: startsWith(github.event.head_commit.message, 'Measure synthetic ')
+    timeout-minutes: 60
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Record host and run the experiment
+        shell: pwsh
+        env:
+          PYTHONUTF8: 1
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfLogicalProcessors
+          Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion
+          rustc -Vv
+          python -u lab/run.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Save timings and synthetic frame digests
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: playback-samples
+          path: |
+            samples/**/*.json
+            samples/**/*.csv
+            samples/**/*.txt
+            samples/**/*.png
+          if-no-files-found: warn
+          retention-days: 30

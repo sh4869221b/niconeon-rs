@@ -1,0 +1,17 @@
+{
+  "variants": {
+    "base": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b"
+  },
+  "repeats": 3,
+  "scenes": [
+    "dense",
+    "burst",
+    "normal",
+    "none"
+  ],
+  "rates": [
+    2,
+    1
+  ],
+  "proof": true
+}

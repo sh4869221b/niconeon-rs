@@ -1,0 +1,62 @@
+"""Instrumentation for disposable Windows test checkouts. No changes to shipping sources."""
+from pathlib import Path
+import sys
+
+HERE = Path(__file__).resolve().parent
+
+
+def inject(root):
+    def patch(path, *edits):
+        file = root / path
+        source = file.read_text(encoding="utf-8")
+        for old, new in edits:
+            if source.count(old) != 1:
+                raise ValueError(f"{file}: expected exactly one {old!r}")
+            source = source.replace(old, new)
+        file.write_text(source, encoding="utf-8")
+
+    def timer(label, start, end):
+        return [(start, f"let lab_start_{label} = std::time::Instant::now();\n        " + start),
+                (end, f"crate::player::smoke::record(|t| t.{label} = lab_start_{label}.elapsed().as_nanos() as u64);\n        " + end)]
+
+    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",'))
+    patch("src/player/media.rs",
+          ("    engine: IMFMediaEngine,", "    pub(super) engine: IMFMediaEngine,"),
+          ("            player.engine.Play()?;", """            let rate: f64 = std::env::var("LAB_RATE").unwrap().parse().unwrap();
+            player.engine.SetDefaultPlaybackRate(rate)?;
+            player.engine.SetPlaybackRate(rate)?;
+            player.engine.Play()?;"""),
+          *timer("transfer", "self.engine\n                .TransferVideoFrame(", "self.pts = Some(pts);"))
+    patch("src/player.rs",
+          *timer("upload", "self.display.update_frame(frame)?;", "dirty = true;\n            if first"),
+          ("if self.render()? {\n            self.display.present()?;", """let render = std::time::Instant::now();
+        if self.render()? {
+            let elapsed = render.elapsed().as_nanos() as u64;
+            let present = std::time::Instant::now();
+            self.display.present()?;
+            smoke::record(|t| {
+                t.render = elapsed;
+                t.present = present.elapsed().as_nanos() as u64;
+            });"""))
+    patch("src/player/display.rs",
+          ("    timeline: Timeline<", "    pub(super) timeline: Timeline<"),
+          *timer("advance", "let step = Timeline::<", "unsafe {\n            self.context\n                .PushAxisAlignedClip"),
+          *timer("ink", "unsafe {\n            self.context\n                .PushAxisAlignedClip", "Ok(())\n    }\n\n    pub fn draw("),
+          *timer("controls", "let fraction = (clock.time_ms", "    }\n\n    fn captions("),
+          ("        self.label(\n            status,", "        let result = self.label(\n            status,"),
+          ("DWRITE_TEXT_ALIGNMENT_TRAILING,\n        )\n", "DWRITE_TEXT_ALIGNMENT_TRAILING,\n        );\n"),
+          ("        }\n\n    fn captions(", "        result\n    }\n\n    fn captions("),
+          *timer("end", "unsafe {\n            self.context.EndDraw", "drawing?;"))
+    patch("src/timeline.rs", ("    start: u64,\n    width: f32,", "    pub(crate) start: u64,\n    pub(crate) width: f32,"))
+    patch("src/player/smoke.rs",
+          ("    let wide: Vec<u16> = path.as_os_str()", """    send_drop_from_path(window, &path)
+}
+
+fn send_drop_from_path(window: HWND, path: &Path) -> Result<()> {
+    let wide: Vec<u16> = path.as_os_str()"""))
+    with (root / "src/player/smoke.rs").open("a", encoding="utf-8") as dest:
+        dest.write("\n" + (HERE / "probe.rs").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    inject(Path(sys.argv[1]))
