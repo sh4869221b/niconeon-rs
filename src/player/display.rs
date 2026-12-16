@@ -389,6 +389,7 @@ impl Display {
                 let x = area.left + line.left(now, width);
                 let y = area.top + step * line.lane as f32;
                 let radius = (step * 0.04).max(1.0);
+                let outline = self.ink(0x000000);
                 for (dx, dy) in [(-radius, 0.0), (radius, 0.0), (0.0, -radius), (0.0, radius)] {
                     self.context.DrawTextLayout(
                         Vector2 {
@@ -396,7 +397,7 @@ impl Display {
                             y: y + dy,
                         },
                         &line.layout,
-                        self.ink(0x000000),
+                        outline,
                         D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                     );
                 }
