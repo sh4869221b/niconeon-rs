@@ -2,24 +2,28 @@
   "variants": {
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
     "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
-    "create": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
-    "resize": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b"
+    "period": "c018959d8825f0167e7db65828b864b2f624aa09",
+    "deadline": "8abf9a4648df972a4943cd13bff472e38a3de86e"
   },
-  "repeats": 1,
+  "repeats": 4,
   "scenes": [
-    "dense"
+    "normal",
+    "burst",
+    "dense",
+    "none"
   ],
   "rates": [
-    1
+    1,
+    2
   ],
   "proof": true,
-  "large": true,
-  "edges": true,
   "verify_live": true,
-  "faults": {
-    "gate": "base",
-    "triple": "none",
-    "create": "create",
-    "resize": "resize"
-  }
+  "balanced_order": true,
+  "scoped": [
+    "period",
+    "deadline"
+  ],
+  "cycle": [
+    "normal"
+  ]
 }

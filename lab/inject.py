@@ -71,16 +71,6 @@ def inject(root):
           *timer("end", "unsafe {\n            self.context.EndDraw", "drawing?;"))
     display = root / "src/player/display.rs"
     display_text = display.read_text(encoding="utf-8")
-    if "let create = |desc: &DXGI_SWAP_CHAIN_DESC1| {" in display_text:
-        patch("src/player/display.rs",
-              ("let create = |desc: &DXGI_SWAP_CHAIN_DESC1| {", """let create = |desc: &DXGI_SWAP_CHAIN_DESC1| {
-                if desc.BufferCount==3 && std::env::var("LAB_FAULT").as_deref()==Ok("create") {
-                    return Err(windows::Win32::Foundation::E_OUTOFMEMORY.into());
-                }"""),
-              ("let resize = |count| {", """let resize = |count| {
-                if count==0 && self.size!=(0,0) && self.chain.GetDesc1()?.BufferCount==3 && std::env::var("LAB_FAULT").as_deref()==Ok("resize") {
-                    return Err(windows::Win32::Foundation::E_OUTOFMEMORY.into());
-                }"""))
     if "struct Caption {" in display_text:
         patch("src/player/display.rs", ("struct Caption {", "pub(super) struct Caption {"))
     if "if let Some(runs) = cache {" in display_text:

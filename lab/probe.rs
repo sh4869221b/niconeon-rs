@@ -727,15 +727,6 @@ fn profile_synthetic() -> Result<()> {
         assert_eq!(req.host, COMMENT_HOST);
         Ok((200, bytes.clone()))
     }))?;
-    let fault = std::env::var("LAB_FAULT").unwrap();
-    let count_buffers = |p: &Player| unsafe { p.display.chain.GetDesc1().unwrap().BufferCount };
-    let initial = count_buffers(&p);
-    let expected = match fault.as_str() {
-        "base" | "create" => [2, 2, 2, 2],
-        "resize" => [3, 3, 2, 2],
-        "none" => [3, 3, 3, 3],
-        _ => panic!("unexpected fault"),
-    };
     if std::env::var_os("LAB_DIRECT").is_some() {
         p.display.probe_direct();
     }
@@ -744,7 +735,6 @@ fn profile_synthetic() -> Result<()> {
     }
     assert!(p.render()?);
     p.display.present()?;
-    let shown = count_buffers(&p);
     // A separate diagnostic can vary only WM_TIMER on the same binary.
     if let Ok(ms) = std::env::var("LAB_TIMER_MS") {
         let ms: u32 = ms.parse().unwrap();
@@ -838,7 +828,6 @@ fn profile_synthetic() -> Result<()> {
     let first = live(&mut p, &path, rate, false, &status)?;
     let replay = live(&mut p, &path, rate, true, &status)?;
     drop(period);
-    let playing = count_buffers(&p);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     csv(&dir.join("first.csv"), &first.frames);
     csv(&dir.join("replay.csv"), &replay.frames);
@@ -861,14 +850,6 @@ fn profile_synthetic() -> Result<()> {
     if std::env::var_os("LAB_PROOF").is_some() {
         proof(&mut p, &dir, rows, rate)?;
     }
-    let resized = count_buffers(&p);
-    let counts = [initial, shown, playing, resized];
-    assert_eq!(counts, expected);
-    fs::write(
-        dir.join("buffers.json"),
-        json!({"fault":fault,"counts":counts}).to_string(),
-    )
-    .unwrap();
     if std::env::var_os("LAB_CYCLE").is_some() {
         assert!(!p.pacing_active());
         let hwnd = p.window;
