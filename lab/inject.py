@@ -48,7 +48,12 @@ def inject(root):
           ("DWRITE_TEXT_ALIGNMENT_TRAILING,\n        )\n", "DWRITE_TEXT_ALIGNMENT_TRAILING,\n        );\n"),
           ("        }\n\n    fn captions(", "        result\n    }\n\n    fn captions("),
           *timer("end", "unsafe {\n            self.context.EndDraw", "drawing?;"))
-    patch("src/timeline.rs", ("    start: u64,\n    width: f32,", "    pub(crate) start: u64,\n    pub(crate) width: f32,"))
+    patch("src/timeline.rs",
+          ("    pub lane: usize,", "    pub lane: usize,\n    pub index: u32,"),
+          ("    viewport: (f32, f32),", "    pub(crate) viewport: (f32, f32),"),
+          ("for row in &self.comments[self.next..end] {", "for (offset,row) in self.comments[self.next..end].iter().enumerate() {"),
+          ("self.visible.push(Line {", "self.visible.push(Line {\n                    index: (self.next + offset) as u32,"),
+          ("    start: u64,\n    width: f32,", "    pub(crate) start: u64,\n    pub(crate) width: f32,"))
     patch("src/player/smoke.rs",
           ("    let wide: Vec<u16> = path.as_os_str()", """    send_drop_from_path(window, &path)
 }

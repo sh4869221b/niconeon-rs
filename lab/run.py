@@ -118,7 +118,11 @@ def run(temp):
                                LAB_RATE=str(rate), LAB_SCENE=scene)
                     if "timer_probe_ms" in config:
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
-                    if rep == 1 and config.get("proof", True):
+                    if config.get("large", False):
+                        env["LAB_LARGE"] = "1"
+                    if config.get("fixed_only", False):
+                        env["LAB_FIXED_ONLY"] = "1"
+                    if config.get("fixed_only", False) or rep == 1 and config.get("proof", True):
                         env["LAB_PROOF"] = "1"
                     print("START", label)
                     process(progs[tag], "player::smoke::profile_synthetic", "--exact",
@@ -127,7 +131,7 @@ def run(temp):
                     for path in sorted(folder.glob("*.csv")):
                         summary[path.stem] = stats(path)
                         print("TIMES", label, path.stem, json.dumps(summary[path.stem], separators=(",",":")))
-                    if not all(x in summary for x in ("first", "replay")):
+                    if not config.get("fixed_only", False) and not all(x in summary for x in ("first", "replay")):
                         raise RuntimeError("missing playback data")
                     save(folder / "stats.json", summary)
                     if "LAB_PROOF" in env:

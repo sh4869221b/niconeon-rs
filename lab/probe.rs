@@ -34,12 +34,15 @@ fn synthetic(name: &str) -> Vec<Comment> {
         "none" => 0,
         "normal" => 64,
         "burst" => 6054,
-        "dense" => 12_000,
+        "dense" | "unique" | "repeat" | "simultaneous" => 12_000,
+        "mixed" => 480,
         _ => panic!("unexpected scene"),
     };
     for i in 0..count {
         let time_ms = match name {
             "normal" => i * 125,
+            "mixed" => i * 8000 / 480,
+            "simultaneous" => i / 3000 * 1500,
             "burst" if i < 6000 => i / 5,
             "burst" => 1250 + (i - 6000) * 125,
             _ => i * 8000 / 12_000,
@@ -59,6 +62,35 @@ fn synthetic(name: &str) -> Vec<Comment> {
             11 => format!("合成映像と日本語の表示確認 {i}"),
             _ => format!("合成 {i} {}", "長い弾幕のテスト".repeat(14)),
         };
+        let text = match name {
+            "repeat" => ["草", "ｗ", "👏", "！"][(i % 4) as usize].to_owned(),
+            "unique" => match i % 8 {
+                0 => format!("長文 {i:05} {}", "テスト最長文".repeat(19)),
+                1 | 2 => format!("{i:x}"),
+                3 => format!("時刻 {i:05} 🎶"),
+                4 => format!("一意な投稿番号 {i}"),
+                _ => format!("試験{i}"),
+            },
+            "mixed" => [
+                "日本語𠮷野家",
+                "عربي・にほんご",
+                "ab\u{301}c",
+                "👍🏾⭐",
+                "混在 123 ABC",
+                "さようなら　",
+                "🇯🇵",
+                "אבגד Œ",
+                "仕事が速い",
+                "Æß",
+                "声音🧑‍💻",
+                "縁取り",
+                "かな カナ 漢字",
+            ][(i % 13) as usize]
+                .trim()
+                .to_string(),
+            _ => text,
+        };
+        assert!(text.chars().count() <= 128);
         rows.push(Comment { time_ms, text });
     }
     rows
@@ -213,7 +245,7 @@ fn csv(path: &Path, frames: &[Frame]) {
     out.flush().unwrap();
 }
 
-fn read_back(p: &Player) -> Result<Vec<u8>> {
+fn read_proof(p: &Player) -> Result<Vec<u8>> {
     unsafe {
         let back: ID3D11Texture2D = p.display.chain.GetBuffer(0)?;
         let device = back.GetDevice()?;
@@ -297,15 +329,25 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
             ready: true,
             t,
         });
-        write!(out, "{i} {ms} {}", lines.len()).unwrap();
+        let (w, h) = p.display.timeline.viewport;
+        write!(
+            out,
+            "{i} {ms} {} {:x} {:x}",
+            lines.len(),
+            w.to_bits(),
+            h.to_bits()
+        )
+        .unwrap();
         for l in lines {
             write!(
                 out,
-                " {}:{}:{:x}:{:x}",
+                " {}:{}:{}:{:x}:{:x}:{:x}",
+                l.index,
                 l.lane,
                 l.start,
                 l.width.to_bits(),
-                l.left(ms, 960.0).to_bits()
+                l.left(ms, w).to_bits(),
+                l.left(ms + 1, w).to_bits()
             )
             .unwrap();
         }
@@ -315,7 +357,7 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
             0 | 100 | 300 | 500 | 1100 | 2000 | 3000 | 3700 | 4000 | 5500 | 7500
         ) || i >= last
         {
-            let data = read_back(p)?;
+            let data = read_proof(p)?;
             fs::write(dir.join(format!("frame-{i:04}-{ms:04}.bgra")), &data).unwrap();
             if ms == 2000 && !lines.is_empty() {
                 assert!(
@@ -378,6 +420,23 @@ fn profile_synthetic() -> Result<()> {
         assert_ne!(unsafe { SetTimer(Some(p.window), 1, ms, None) }, 0);
     }
     let init_ns = start.elapsed().as_nanos() as u64;
+    if std::env::var_os("LAB_LARGE").is_some() {
+        unsafe {
+            let mut rc = RECT::default();
+            GetClientRect(p.window, &mut rc)?;
+            let mut window = RECT::default();
+            GetWindowRect(p.window, &mut window)?;
+            SetWindowPos(
+                p.window,
+                None,
+                0,
+                0,
+                1920 + (window.right - window.left) - rc.right,
+                1130 + (window.bottom - window.top) - rc.bottom,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            )?;
+        }
+    }
     let (adapter, width, height) = unsafe {
         let back: ID3D11Texture2D = p.display.chain.GetBuffer(0)?;
         let desc = back
@@ -396,6 +455,21 @@ fn profile_synthetic() -> Result<()> {
         )
     };
     let status = format!("sm9　コメント {count} 件");
+    if std::env::var_os("LAB_FIXED_ONLY").is_some() {
+        p.status = status;
+        let metadata = json!({
+            "scene":scene,"count":count,"width":width,"height":height,"adapter":adapter,
+            "init_ns":init_ns,"rate":rate,"fixed_only":true
+        });
+        fs::write(dir.join("meta.json"), metadata.to_string()).unwrap();
+        proof(&mut p, &dir, rows, rate)?;
+        unsafe {
+            DestroyWindow(p.window)?;
+        }
+        drop(p);
+        fs::remove_file(path).unwrap();
+        return Ok(());
+    }
     let first = live(&mut p, &path, rate, false, &status)?;
     let replay = live(&mut p, &path, rate, true, &status)?;
     assert_eq!(calls.load(Ordering::Relaxed), 2);
