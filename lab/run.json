@@ -1,42 +1,52 @@
 {
   "variants": {
     "before": "6cc8c993d237a6d76fcd7fec4ac6904ae65fca14",
-    "mapped": "932a91829105111cb45c51868dd24064c5b0ecfe"
+    "mapped": "932a91829105111cb45c51868dd24064c5b0ecfe",
+    "allocate": "932a91829105111cb45c51868dd24064c5b0ecfe",
+    "view": "932a91829105111cb45c51868dd24064c5b0ecfe",
+    "first": "932a91829105111cb45c51868dd24064c5b0ecfe",
+    "later": "932a91829105111cb45c51868dd24064c5b0ecfe",
+    "copy": "932a91829105111cb45c51868dd24064c5b0ecfe"
   },
-  "repeats": 4,
+  "repeats": 1,
   "scenes": [
-    "normal_540",
-    "normal_1080",
-    "dense_1080",
-    "none"
+    "dense"
   ],
   "rates": [
-    1
+    2
   ],
   "proof": true,
-  "views": {
-    "normal_540": "960x590",
-    "normal_1080": "1920x1130",
-    "dense_1080": "1920x1130",
-    "none": "960x590"
-  },
   "verify_live": true,
   "balanced_order": true,
   "pattern": true,
   "mapped": [
     "mapped"
   ],
-  "switches": {
-    "before": 3,
-    "mapped": 3
+  "large": false,
+  "all_transfers": true,
+  "faults": {
+    "allocate": "allocate",
+    "view": "view",
+    "first": "first",
+    "later": "later",
+    "copy": "copy"
   },
-  "resumes": true,
   "posted": [
     "before",
-    "mapped"
+    "mapped",
+    "allocate",
+    "view",
+    "first",
+    "later",
+    "copy"
   ],
   "scoped": [
     "before",
-    "mapped"
+    "mapped",
+    "allocate",
+    "view",
+    "first",
+    "later",
+    "copy"
   ]
 }
