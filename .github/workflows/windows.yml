@@ -1,0 +1,27 @@
+name: Windows
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  player:
+    name: Windows x64
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check Windows playback prerequisites
+        shell: pwsh
+        run: |
+          foreach ($lib in 'mf.dll', 'mfplat.dll', 'mfmediaengine.dll', 'd3d11.dll', 'd2d1.dll', 'dwrite.dll') {
+            if (!(Test-Path "$env:windir\System32\$lib")) { throw "$lib missing" }
+          }
+          rustc -Vv
+      - run: cargo fmt --check
+      - run: cargo test --locked
