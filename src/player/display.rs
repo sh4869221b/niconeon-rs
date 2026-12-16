@@ -68,6 +68,7 @@ pub struct Display {
     size: (u32, u32),
     spare_buffer: bool,
     frame: Option<ID2D1Bitmap1>,
+    caption_style: Option<(f32, IDWriteTextFormat)>,
     timeline: Timeline<IDWriteTextLayout>,
 }
 
@@ -116,6 +117,7 @@ impl Display {
                 size: (0, 0),
                 spare_buffer: desc.BufferCount > 2,
                 frame: None,
+                caption_style: None,
                 timeline: Timeline::new(Vec::new()),
             })
         }
@@ -168,6 +170,7 @@ impl Display {
 
     pub fn clear_movie(&mut self) {
         self.frame = None;
+        self.caption_style = None;
         self.set_comments(Vec::new());
     }
 
@@ -367,17 +370,21 @@ impl Display {
         let width = area.right - area.left;
         let height = area.bottom - area.top;
         let step = Timeline::<IDWriteTextLayout>::row_height(height);
-        let style = self.format(step * 0.68, true)?;
+        let size = step * 0.68;
+        if self
+            .caption_style
+            .as_ref()
+            .is_none_or(|(old, _)| *old != size)
+        {
+            self.caption_style = Some((size, self.format(size, true)?));
+        }
+        let (_, style) = self.caption_style.as_ref().ok_or(E_FAIL)?;
+        let mut utf16 = Vec::new();
         let writer = &self.writer;
         self.timeline.advance(now, width, height, |text| unsafe {
-            let layout = writer
-                .CreateTextLayout(
-                    &text.encode_utf16().collect::<Vec<_>>(),
-                    &style,
-                    65536.0,
-                    step,
-                )
-                .ok()?;
+            utf16.clear();
+            utf16.extend(text.encode_utf16());
+            let layout = writer.CreateTextLayout(&utf16, style, 65536.0, step).ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
             Some((layout, metrics.width))
@@ -389,6 +396,7 @@ impl Display {
                 let x = area.left + line.left(now, width);
                 let y = area.top + step * line.lane as f32;
                 let radius = (step * 0.04).max(1.0);
+                let outline = self.ink(0x000000);
                 for (dx, dy) in [(-radius, 0.0), (radius, 0.0), (0.0, -radius), (0.0, radius)] {
                     self.context.DrawTextLayout(
                         Vector2 {
@@ -396,7 +404,7 @@ impl Display {
                             y: y + dy,
                         },
                         &line.layout,
-                        self.ink(0x000000),
+                        outline,
                         D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                     );
                 }
