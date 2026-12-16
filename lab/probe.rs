@@ -512,6 +512,9 @@ fn profile_synthetic() -> Result<()> {
             bounds.bottom,
         )
     };
+    if std::env::var_os("LAB_LARGE").is_some() {
+        assert_eq!((width, height), (1920, 1130), "client clamped");
+    }
     let status = format!("sm9　コメント {count} 件");
     if std::env::var_os("LAB_FIXED_ONLY").is_some() {
         p.status = status;

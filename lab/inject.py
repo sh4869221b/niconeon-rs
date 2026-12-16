@@ -28,6 +28,12 @@ def inject(root):
             player.engine.Play()?;"""),
           *timer("transfer", "self.engine\n                .TransferVideoFrame(", "self.pts = Some(pts);"))
     patch("src/player.rs",
+          ("        WM_DROPFILES => {", """        WM_GETMINMAXINFO => unsafe {
+            // Let the lab back buffer exceed the remote desktop's tracking bounds.
+            let limits = &mut *(lp.0 as *mut MINMAXINFO);
+            limits.ptMaxTrackSize = POINT { x: 4096, y: 4096 };
+        },
+        WM_DROPFILES => {"""),
           *timer("upload", "self.display.update_frame(frame)?;", "dirty = true;\n            if first"),
           ("if self.render()? {\n            self.display.present()?;", """let render = std::time::Instant::now();
         if self.render()? {

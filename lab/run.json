@@ -1,16 +1,30 @@
 {
   "variants": {
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "timer": "cac8b84c9f82db600c0b70e253f95c3709252696"
+    "command": "f770c94d0119e9229c434d291148e97563f76827",
+    "fallback": "f770c94d0119e9229c434d291148e97563f76827"
   },
-  "repeats": 2,
+  "repeats": 1,
   "scenes": [
     "dense",
-    "normal"
+    "mixed",
+    "normal",
+    "burst",
+    "unique",
+    "repeat",
+    "simultaneous"
   ],
   "rates": [
-    2,
-    1
+    2
   ],
-  "proof": true
+  "proof": true,
+  "large": true,
+  "fixed_only": true,
+  "edges": true,
+  "direct": [
+    "fallback"
+  ],
+  "recorded": [
+    "command"
+  ]
 }
