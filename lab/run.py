@@ -121,6 +121,8 @@ def run(temp):
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
+                    if config.get("verify_live", False):
+                        env["LAB_VERIFY_LIVE"] = "1"
                     if config.get("edges", False):
                         env["LAB_EDGES"] = "1"
                     if tag in config.get("direct", []):
@@ -134,6 +136,10 @@ def run(temp):
                     print("START", label)
                     process(progs[tag], "player::smoke::profile_synthetic", "--exact",
                             "--ignored", "--nocapture", "--test-threads=1", env=env, timeout=120)
+                    if "LAB_VERIFY_LIVE" in env:
+                        passed=json.loads((folder/"verified.json").read_text())
+                        for attempt,meta in passed.items():
+                            print("VERIFIED",label,attempt,meta["frames"],meta["lines"],meta["distinct"])
                     summary = {}
                     for path in sorted(folder.glob("*.csv")):
                         summary[path.stem] = stats(path)

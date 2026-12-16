@@ -1,6 +1,7 @@
 """Instrumentation for disposable Windows test checkouts. No changes to shipping sources."""
 from pathlib import Path
 import sys
+import hashlib
 
 HERE = Path(__file__).resolve().parent
 
@@ -76,7 +77,36 @@ def inject(root):
     with display.open("a", encoding="utf-8") as dest:
         dest.write("\nimpl Display { pub(super) fn probe_commands(&self) -> usize { " + count + " } pub(super) fn probe_direct(&mut self) { " + direct + " } }\n")
         dest.write("\nimpl Display { pub(super) fn probe_upload_path(&self) -> &'static str { " + how + " } }\n")
-    patch("src/timeline.rs",
+
+    # Compile the original d3c6ac8d timeline alongside the candidate in the
+    # disposable test tree. Only replay it after both real-time passes finish.
+    src = HERE.parent / "src/timeline.rs"
+    if not src.exists():
+        src = HERE / "reference.rs"
+    original = src.read_text(encoding="utf-8")
+    if hashlib.sha256(original.encode()).hexdigest() != "cde696f1c1346d61cf19d4f535523521f6039d681569dfa3a55300dc71a8cab8":
+        raise RuntimeError("baseline timeline mismatch")
+    (root / "src/player/reference.rs").write_text(original.split("#[cfg(test)]")[0], encoding="utf-8")
+    with (root / "src/player.rs").open("a", encoding="utf-8") as dest:
+        dest.write("\n#[cfg(test)] mod reference;\n")
+    with display.open("a", encoding="utf-8") as dest:
+        dest.write("""
+impl Display {
+    pub(super) fn measure_reference(&self, text: &str, step: f32) -> Option<((), f32)> {
+        let style = self.format(step * 0.68, true).ok()?;
+        unsafe {
+            let layout = self.writer.CreateTextLayout(
+                &text.encode_utf16().collect::<Vec<_>>(), &style, 65536., step
+            ).ok()?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            layout.GetMetrics(&mut m).ok()?;
+            Some(((),m.width))
+        }
+    }
+}
+""")
+    for timeline in ["src/timeline.rs", "src/player/reference.rs"]:
+        patch(timeline,
           ("    pub lane: usize,", "    pub lane: usize,\n    pub index: u32,"),
           ("    viewport: (f32, f32),", "    pub(crate) viewport: (f32, f32),"),
           ("for row in &self.comments[self.next..end] {", "for (offset,row) in self.comments[self.next..end].iter().enumerate() {"),

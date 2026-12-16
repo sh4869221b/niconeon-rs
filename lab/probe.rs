@@ -133,13 +133,84 @@ struct Frame {
     t: Times,
 }
 
+struct LiveTrace {
+    geometry: Vec<[u32; 6]>,
+    sizes: Vec<(f32, f32)>,
+}
+
+impl LiveTrace {
+    fn capture(&mut self, p: &Player, ms: u64) {
+        let timeline = &p.display.timeline;
+        let (width, height) = timeline.viewport;
+        self.sizes.push((width, height));
+        self.geometry.extend(timeline.visible.iter().map(|l| {
+            [
+                l.index,
+                l.lane as u32,
+                l.start as u32,
+                l.width.to_bits(),
+                l.left(ms, width).to_bits(),
+                l.left(ms + 1, width).to_bits(),
+            ]
+        }));
+    }
+}
+
 struct Pass {
     frames: Vec<Frame>,
     meta: Value,
+    trace: Option<LiveTrace>,
+}
+
+fn verify_live(p: &Player, data: &Pass, rows: &[Comment]) -> Value {
+    let trace = data.trace.as_ref().unwrap();
+    let mut old = reference::Timeline::<()>::new(rows.to_vec());
+    let mut pos = 0;
+    let mut shown = std::collections::BTreeSet::new();
+    assert_eq!(trace.sizes.len(), data.frames.len());
+    for (f, &(w, h)) in data.frames.iter().zip(&trace.sizes) {
+        if !f.ready {
+            assert_eq!(f.count, 0);
+            continue;
+        }
+        let step = reference::Timeline::<()>::row_height(h);
+        old.advance(f.position, w, h, |text| {
+            p.display.measure_reference(text, step)
+        });
+        assert_eq!(
+            old.visible.len(),
+            f.count,
+            "line count at {} ms",
+            f.position
+        );
+        for l in &old.visible {
+            let reference = [
+                l.index,
+                l.lane as u32,
+                l.start as u32,
+                l.width.to_bits(),
+                l.left(f.position, w).to_bits(),
+                l.left(f.position + 1, w).to_bits(),
+            ];
+            assert_eq!(
+                trace.geometry[pos], reference,
+                "ordered line at {} ms",
+                f.position
+            );
+            shown.insert(l.index);
+            pos += 1;
+        }
+    }
+    assert_eq!(pos, trace.geometry.len());
+    json!({"frames":data.frames.len(),"lines":pos,"distinct":shown.len(),"ids":shown})
 }
 
 fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> Result<Pass> {
     let mut frames = Vec::with_capacity(2048);
+    let mut trace = std::env::var_os("LAB_VERIFY_LIVE").map(|_| LiveTrace {
+        geometry: Vec::with_capacity(64000),
+        sizes: Vec::with_capacity(600),
+    });
     let initial_cpu = cpu()?;
     let start = Instant::now();
     if !replay {
@@ -185,6 +256,9 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
                     "wrong media rate {observed_rate}"
                 );
             }
+            if let Some(t) = trace.as_mut() {
+                t.capture(p, clock.time_ms);
+            }
             frames.push(Frame {
                 wall,
                 position: clock.time_ms,
@@ -205,6 +279,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     assert!(frames.len() > 20 && frames.last().unwrap().position > 7500);
     assert!(frames.iter().any(|f| f.count > 0) || status.contains("コメント 0 件"));
     Ok(Pass {
+        trace,
         frames,
         meta: json!({
             "replay":replay, "wall_ns":wall_ns, "cpu_ns":cpu_ns, "rate":observed_rate,
@@ -542,6 +617,11 @@ fn profile_synthetic() -> Result<()> {
     });
     fs::write(dir.join("meta.json"), metadata.to_string()).unwrap();
     eprintln!("LAB {metadata}");
+    if first.trace.is_some() {
+        let proof =
+            json!({"first":verify_live(&p,&first,&rows),"replay":verify_live(&p,&replay,&rows)});
+        fs::write(dir.join("verified.json"), proof.to_string()).unwrap();
+    }
     if std::env::var_os("LAB_PROOF").is_some() {
         proof(&mut p, &dir, rows, rate)?;
     }
