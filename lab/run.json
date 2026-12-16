@@ -1,23 +1,29 @@
 {
   "variants": {
-    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b"
+    "period": "c018959d8825f0167e7db65828b864b2f624aa09",
+    "panel": "9e4b2a6ba587a1f73b3ccd1f712f9c3feae649e3",
+    "replay": "0c90752b6ff3a4c36dc726315160cf8ef8092fa7"
   },
-  "repeats": 4,
+  "repeats": 3,
   "scenes": [
     "normal",
-    "none",
     "dense",
     "burst"
   ],
   "rates": [
-    1
+    1,
+    2
   ],
   "proof": true,
-  "verify_live": true,
+  "large": true,
   "balanced_order": true,
-  "switches": {
-    "gate": 2,
-    "triple": 3
-  }
+  "verify_live": true,
+  "scoped": [
+    "period",
+    "panel",
+    "replay"
+  ],
+  "pattern": true,
+  "edges": true,
+  "labels": true
 }
