@@ -1,27 +1,24 @@
 {
   "variants": {
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "fine": "a2314193147a43d635fc10b05d0b47082b504041",
-    "responsive": "d5a5638e8dd2fcbdb36cfc42d53fb6b5a3612cde"
+    "groups": "811794ee1c702ec31b7107e1f558f40b9f67007f",
+    "glyphs": "542510e54c3816b213052774b42d297d1170243a"
   },
   "repeats": 3,
   "scenes": [
-    "dense",
     "burst",
+    "dense",
     "normal"
   ],
   "rates": [
-    2,
-    1
+    1,
+    2
   ],
   "proof": true,
   "verify_live": true,
   "balanced_order": true,
-  "scoped": [
-    "fine",
-    "responsive"
-  ],
-  "cycle": [
-    "normal"
+  "recorded": [
+    "groups",
+    "glyphs"
   ]
 }
