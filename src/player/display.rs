@@ -1,6 +1,6 @@
 //! Direct2D draws into a D3D11 flip-model swap chain. The same path works
 //! on an ordinary GPU and the Windows software adapter (WARP).
-use super::media::Clock;
+use super::media::{Clock, VideoFrame};
 use crate::{comments::Comment, timeline::Timeline};
 use std::collections::VecDeque;
 use windows::Win32::{
@@ -11,7 +11,6 @@ use windows::Win32::{
         Direct3D11::*,
         DirectWrite::*,
         Dxgi::{Common::*, *},
-        Imaging::IWICBitmap,
     },
     UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::GetClientRect},
 };
@@ -210,8 +209,17 @@ impl Display {
         self.timeline = Timeline::new(rows);
     }
 
-    pub fn update_frame(&mut self, source: &IWICBitmap) -> Result<()> {
-        self.frame = Some(unsafe { self.context.CreateBitmapFromWicBitmap(source, None)? });
+    pub fn update_frame(&mut self, source: &VideoFrame) -> Result<()> {
+        if !self
+            .frame
+            .as_ref()
+            .is_some_and(|target| source.refresh(target))
+        {
+            self.frame = Some(unsafe {
+                self.context
+                    .CreateBitmapFromWicBitmap(&source.bitmap, None)?
+            });
+        }
         Ok(())
     }
 
