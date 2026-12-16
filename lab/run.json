@@ -1,21 +1,25 @@
 {
   "variants": {
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b"
+    "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
+    "create": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
+    "resize": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b"
   },
-  "repeats": 4,
+  "repeats": 1,
   "scenes": [
-    "normal",
-    "burst",
-    "dense",
-    "none"
+    "dense"
   ],
   "rates": [
-    1,
-    2
+    1
   ],
   "proof": true,
+  "large": true,
+  "edges": true,
   "verify_live": true,
-  "balanced_order": true,
-  "large": true
+  "faults": {
+    "gate": "base",
+    "triple": "none",
+    "create": "create",
+    "resize": "resize"
+  }
 }
