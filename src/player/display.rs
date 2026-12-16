@@ -2,6 +2,7 @@
 //! on an ordinary GPU and the Windows software adapter (WARP).
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
+use std::collections::VecDeque;
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, RECT},
     Graphics::{
@@ -60,6 +61,15 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     Ok(device.ok_or(E_FAIL)?)
 }
 
+// DirectWrite lays out a caption from its exact text and row height. Position
+// and viewport clipping are applied later, independently for every occurrence.
+struct CaptionLayout {
+    text: String,
+    step: f32,
+    layout: IDWriteTextLayout,
+    width: f32,
+}
+
 pub struct Display {
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -68,6 +78,7 @@ pub struct Display {
     size: (u32, u32),
     frame: Option<ID2D1Bitmap1>,
     timeline: Timeline<IDWriteTextLayout>,
+    recent: VecDeque<CaptionLayout>,
 }
 
 impl Display {
@@ -106,6 +117,7 @@ impl Display {
                 size: (0, 0),
                 frame: None,
                 timeline: Timeline::new(Vec::new()),
+                recent: VecDeque::new(),
             })
         }
     }
@@ -151,6 +163,7 @@ impl Display {
     }
 
     pub fn set_comments(&mut self, rows: Vec<Comment>) {
+        self.recent.clear();
         self.timeline = Timeline::new(rows);
     }
 
@@ -343,7 +356,14 @@ impl Display {
         let step = Timeline::<IDWriteTextLayout>::row_height(height);
         let style = self.format(step * 0.68, true)?;
         let writer = &self.writer;
+        let recent = &mut self.recent;
         self.timeline.advance(now, width, height, |text| unsafe {
+            if let Some(hit) = recent
+                .iter()
+                .find(|item| item.step == step && item.text == text)
+            {
+                return Some((hit.layout.clone(), hit.width));
+            }
             let layout = writer
                 .CreateTextLayout(
                     &text.encode_utf16().collect::<Vec<_>>(),
@@ -354,6 +374,16 @@ impl Display {
                 .ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
+            // Bound retained text and COM objects even for a stream of unique posts.
+            if recent.len() == 32 {
+                recent.pop_front();
+            }
+            recent.push_back(CaptionLayout {
+                text: text.to_owned(),
+                step,
+                layout: layout.clone(),
+                width: metrics.width,
+            });
             Some((layout, metrics.width))
         });
         unsafe {
