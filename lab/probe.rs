@@ -312,7 +312,35 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
     let mut times: Vec<_> = (0..480 / rate).map(|i| i * rate * 1000 / 60).collect();
     let last = times.len();
     times.extend([7999, 8000, 80, 1300, 1300, 3999, 4000, 6456, 5400, 7950]);
+    let extra = times.len();
+    let sizes = [
+        (1383, 860),
+        (729, 481),
+        (471, 303),
+        (1197, 672),
+        (747, 1191),
+    ];
+    if std::env::var_os("LAB_EDGES").is_some() {
+        for _ in sizes {
+            times.extend([173, 2045, 2379, 3821, 4320, 6891, 7654]);
+        }
+    }
+    let mut recorded = 0;
     for (i, ms) in times.into_iter().enumerate() {
+        if i >= extra && (i - extra) % 7 == 0 {
+            let (w, h) = sizes[(i - extra) / 7];
+            unsafe {
+                SetWindowPos(
+                    p.window,
+                    None,
+                    0,
+                    0,
+                    w,
+                    h,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                )?;
+            }
+        }
         if i == last + 4 {
             unsafe {
                 SetWindowPos(
@@ -342,6 +370,7 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         p.display.draw(p.window, Some(clock), &p.status)?;
         let mut t = TIMES.get();
         t.render = started.elapsed().as_nanos() as u64;
+        recorded += p.display.probe_commands();
         let lines = &p.display.timeline.visible;
         trace.push(Frame {
             wall: 0,
@@ -394,7 +423,8 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
     out.flush().unwrap();
     csv(&dir.join("fixed.csv"), &trace);
     let (ws, peak) = memory()?;
-    let extra = json!({"ws":ws,"peak":peak,"upload":p.display.probe_upload_path()});
+    let extra =
+        json!({"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded});
     fs::write(dir.join("post.json"), extra.to_string()).unwrap();
     Ok(())
 }
@@ -433,6 +463,9 @@ fn profile_synthetic() -> Result<()> {
         assert_eq!(req.host, COMMENT_HOST);
         Ok((200, bytes.clone()))
     }))?;
+    if std::env::var_os("LAB_DIRECT").is_some() {
+        p.display.probe_direct();
+    }
     unsafe {
         SendMessageW(p.window, WM_PAINT, None, None);
     }

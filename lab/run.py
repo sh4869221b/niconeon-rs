@@ -69,6 +69,7 @@ def stats(path):
         rows = [{k: int(v) for k, v in row.items()} for row in csv.DictReader(f)]
     summary = {k: timing([r[k] for r in rows if r[k] > 0]) for k in
                ("render", "transfer", "upload", "advance", "ink", "controls", "end", "present")}
+    summary["captions_end"] = timing([r["advance"] + r["ink"] + r["end"] for r in rows])
     summary["captions"] = timing([r["advance"] + r["ink"] for r in rows])
     summary["video_work"] = timing([r["transfer"] + r["upload"] for r in rows if r["transfer"]])
     summary["visible_avg"] = round(statistics.mean(r["visible"] for r in rows), 3)
@@ -120,6 +121,10 @@ def run(temp):
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
+                    if config.get("edges", False):
+                        env["LAB_EDGES"] = "1"
+                    if tag in config.get("direct", []):
+                        env["LAB_DIRECT"] = "1"
                     if config.get("large", False):
                         env["LAB_LARGE"] = "1"
                     if config.get("fixed_only", False):
@@ -137,9 +142,25 @@ def run(temp):
                         raise RuntimeError("missing playback data")
                     save(folder / "stats.json", summary)
                     if "LAB_PROOF" in env:
+                        extra = json.loads((folder / "post.json").read_text())
+                        print("PATH", label, extra)
+                        if tag in config.get("recorded", []) and scene != "none" and not extra["recorded"]:
+                            raise RuntimeError("no commands recorded")
+                        if tag in config.get("direct", []) and extra["recorded"]:
+                            raise RuntimeError("forced fallback used commands")
                         digests = {"geometry":sha(folder / "geometry.txt")}
                         for frame in sorted(folder.glob("*.bgra")):
                             digests[frame.name] = sha(frame)
+                            if config.get("edges", False):
+                                saved = temp / frame.name
+                                if tag == tags[0]:
+                                    frame.replace(saved)
+                                    continue
+                                if digests[frame.name] != sha(saved):
+                                    a,b = saved.read_bytes(),frame.read_bytes()
+                                    assert len(a) == len(b)
+                                    changes = [abs(x-y) for x,y in zip(a,b) if x != y]
+                                    print("DIFF",label,frame.name,len(changes),"bytes",max(changes),"max",sum(changes),"sum")
                             frame.unlink()
                         if len(digests) < 20:
                             raise RuntimeError("missing readbacks")

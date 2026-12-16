@@ -55,6 +55,12 @@ def inject(root):
     display_text = display.read_text(encoding="utf-8")
     if "struct Caption {" in display_text:
         patch("src/player/display.rs", ("struct Caption {", "pub(super) struct Caption {"))
+    if "recorder: Option<ID2D1DeviceContext>" in display_text:
+        count = 'self.timeline.visible.iter().filter(|line| matches!(line.layout.drawing.get(), Some(Some(_)))).count()'
+        direct = 'self.recorder = None;'
+    else:
+        count = '0'
+        direct = ''
     if "upload: Option<FrameUpload>" in display_text:
         how = 'if self.upload.is_some() { "dynamic" } else { "fallback" }'
     elif "frame_bytes: Vec<u8>" in display_text:
@@ -62,6 +68,7 @@ def inject(root):
     else:
         how = '"default"'
     with display.open("a", encoding="utf-8") as dest:
+        dest.write("\nimpl Display { pub(super) fn probe_commands(&self) -> usize { " + count + " } pub(super) fn probe_direct(&mut self) { " + direct + " } }\n")
         dest.write("\nimpl Display { pub(super) fn probe_upload_path(&self) -> &'static str { " + how + " } }\n")
     patch("src/timeline.rs",
           ("    pub lane: usize,", "    pub lane: usize,\n    pub index: u32,"),
