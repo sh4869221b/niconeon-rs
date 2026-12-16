@@ -54,22 +54,6 @@ def inject(root):
                 t.render = elapsed;
                 t.present = present.elapsed().as_nanos() as u64;
             });"""))
-    patch("src/player/display.rs",
-          ("let context = d2d", """let mode=std::env::var("LAB_RENDER_POLICY").unwrap();
-            let opt=if mode=="workers" {D2D1_DEVICE_CONTEXT_OPTIONS_ENABLE_MULTITHREADED_OPTIMIZATIONS}
-                else{D2D1_DEVICE_CONTEXT_OPTIONS_NONE};
-            let context = d2d"""),
-          ("                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;", """                .CreateDeviceContext(opt)?;
-            let d2device=context.GetDevice()?;
-            let previous=d2device.GetMaximumTextureMemory();
-            match mode.as_str(){
-                "budget" => d2device.SetMaximumTextureMemory(128*1024*1024),
-                "stock"|"workers"=>{},
-                _=>panic!("unknown policy"),
-            }
-            let out=std::path::PathBuf::from(std::env::var_os("LAB_DIR").unwrap());
-            std::fs::write(out.join("policy.json"),serde_json::json!({"policy":mode,"was":previous,
-                "bytes":d2device.GetMaximumTextureMemory()}).to_string()).unwrap();"""))
     control = "control" if "fn control(" in (root / "src/player/display.rs").read_text(encoding="utf-8") else "label"
     patch("src/player/display.rs",
           ("    frame: Option<ID2D1Bitmap1>,", "    pub(super) frame: Option<ID2D1Bitmap1>,"),

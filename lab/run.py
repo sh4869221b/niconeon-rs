@@ -133,7 +133,6 @@ def run(temp):
                                LAB_RATE=str(rate), LAB_SCENE=scene)
                     if "timer_probe_ms" in config:
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
-                    env["LAB_RENDER_POLICY"]=tag
                     if config.get("overlay_only", False):
                         assert config.get("fixed_only") and not config.get("upload") and not config.get("labels")
                         env["LAB_OVERLAY_ONLY"]="1"

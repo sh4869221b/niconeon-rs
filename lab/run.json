@@ -1,16 +1,18 @@
 {
   "variants": {
-    "stock": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
-    "workers": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
-    "budget": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b"
+    "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
+    "wide": "b718bf71cf440f8978d130c49f8a5209f4e549b4"
   },
-  "repeats": 3,
+  "repeats": 4,
   "scenes": [
     "regular128_1080",
+    "varied128_1080",
+    "mixed128_1080",
     "normal_1080",
-    "burst_1080",
     "dense_1080",
-    "dense_540"
+    "burst_1080",
+    "dense_540",
+    "unique_720"
   ],
   "rates": [
     1
@@ -18,12 +20,18 @@
   "proof": true,
   "views": {
     "regular128_1080": "1920x1130",
+    "varied128_1080": "1920x1130",
+    "mixed128_1080": "1920x1130",
     "normal_1080": "1920x1130",
-    "burst_1080": "1920x1130",
     "dense_1080": "1920x1130",
-    "dense_540": "960x590"
+    "burst_1080": "1920x1130",
+    "dense_540": "960x590",
+    "unique_720": "1280x770"
   },
   "fixed_only": true,
   "overlay_only": true,
+  "recorded": [
+    "wide"
+  ],
   "balanced_order": true
 }

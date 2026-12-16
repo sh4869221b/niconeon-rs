@@ -15,7 +15,6 @@ The controller checks out each listed revision in a temporary worktree, instrume
 - In balanced_order mode the controller rotates each initial position through the variants, reversing every complete cycle. Each process still gets both its initial play and its own replay. In scoped mode the probe checks that the requested clock setting matches a moving caption on each live frame. The optional cycle check exercises minimize, restore, pause, resume, reset and EOF after timing.
 - When fixed_only and overlay_only are both set, the probe prepares a blank static backdrop and the 16:9 movie bounds before starting each timer. Only BeginDraw, the production captions method and EndDraw are inside the render timer. There is no media playback, frame transfer, bitmap draw, controls or Present. The 2x condition advances only the comment clock. Pixel checks run after timing. The final ten seek, pause and resize samples are separate from regular ticks.
 - Optional copyN, variedN, mixedN and regularN profiles contain two consecutive four-second comments with N characters. Use these synthetic path diagnostics only for studying the cost of individual runs.
-- All policy probes use the same executable. The stock tag retains the ordinary Direct2D setup, workers requests multithreaded optimizations and budget sets a texture cache ceiling of 128 MiB in the diagnostic copy. Each records the default and configured values.
 - The synthetic clip was generated with FFmpeg 7.1.6.
 
 ```sh
