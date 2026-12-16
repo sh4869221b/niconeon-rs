@@ -18,6 +18,16 @@ pub(super) struct Times {
     pub end: u64,
     pub present: u64,
     pub shaped: u64,
+    pub cy_render: u64,
+    pub cy_transfer: u64,
+    pub cy_upload: u64,
+    pub cy_bitmap: u64,
+    pub cy_advance: u64,
+    pub cy_ink: u64,
+    pub cy_controls: u64,
+    pub cy_end: u64,
+    pub cy_present: u64,
+    pub bitmap: u64,
 }
 
 thread_local! { pub(super) static SUBMIT_NS: Cell<Option<u64>> = const { Cell::new(None) }; }
@@ -100,6 +110,18 @@ fn synthetic(name: &str) -> Vec<Comment> {
         rows.push(Comment { time_ms, text });
     }
     rows
+}
+
+pub(super) fn ui_sample() -> u64 {
+    let mut value = 0;
+    unsafe {
+        windows::Win32::System::WindowsProgramming::QueryThreadCycleTime(
+            GetCurrentThread(),
+            &mut value,
+        )
+        .unwrap();
+    }
+    value
 }
 
 fn cycle_counts() -> Result<(u64, u64)> {
@@ -437,14 +459,14 @@ fn csv(path: &Path, frames: &[Frame]) {
     let mut out = BufWriter::new(fs::File::create(path).unwrap());
     writeln!(
         out,
-        "wall,ms,pts,visible,ready,render,transfer,upload,advance,ink,controls,end,present,shaped"
+        "wall,ms,pts,visible,ready,render,transfer,upload,advance,ink,controls,end,present,shaped,cy_render,cy_transfer,cy_upload,cy_bitmap,cy_advance,cy_ink,cy_controls,cy_end,cy_present,bitmap"
     )
     .unwrap();
     for f in frames {
         let t = f.t;
         writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             f.wall,
             f.position,
             f.pts,
@@ -458,7 +480,17 @@ fn csv(path: &Path, frames: &[Frame]) {
             t.controls,
             t.end,
             t.present,
-            t.shaped
+            t.shaped,
+            t.cy_render,
+            t.cy_transfer,
+            t.cy_upload,
+            t.cy_bitmap,
+            t.cy_advance,
+            t.cy_ink,
+            t.cy_controls,
+            t.cy_end,
+            t.cy_present,
+            t.bitmap,
         )
         .unwrap();
     }
@@ -871,14 +903,7 @@ fn profile_synthetic() -> Result<()> {
     if let Ok(ms) = std::env::var("LAB_TIMER_MS") {
         let ms: u32 = ms.parse().unwrap();
         assert!((10..=16).contains(&ms));
-        let timer = unsafe {
-            if std::env::var_os("LAB_NO_COALESCE").is_some() {
-                SetCoalescableTimer(Some(p.window), 1, ms, None, TIMERV_NO_COALESCING)
-            } else {
-                SetTimer(Some(p.window), 1, ms, None)
-            }
-        };
-        assert_eq!(timer, 1);
+        assert_ne!(unsafe { SetTimer(Some(p.window), 1, ms, None) }, 0);
     }
     let init_ns = start.elapsed().as_nanos() as u64;
     let requested: Option<(i32, i32)> = std::env::var("LAB_VIEW")
@@ -1339,13 +1364,4 @@ fn switches(
     )
     .unwrap();
     Ok(())
-}
-
-pub(super) fn pool_size() -> usize {
-    static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        let n: usize = std::env::var("LAB_POOL").unwrap().parse().unwrap();
-        assert!((2..=4).contains(&n));
-        n
-    })
 }
