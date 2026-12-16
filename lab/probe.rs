@@ -17,6 +17,7 @@ pub(super) struct Times {
     pub controls: u64,
     pub end: u64,
     pub present: u64,
+    pub shaped: u64,
 }
 
 thread_local! { static TIMES: Cell<Times> = Cell::new(Times::default()); }
@@ -184,14 +185,14 @@ fn csv(path: &Path, frames: &[Frame]) {
     let mut out = BufWriter::new(fs::File::create(path).unwrap());
     writeln!(
         out,
-        "wall,ms,pts,visible,ready,render,transfer,upload,advance,ink,controls,end,present"
+        "wall,ms,pts,visible,ready,render,transfer,upload,advance,ink,controls,end,present,shaped"
     )
     .unwrap();
     for f in frames {
         let t = f.t;
         writeln!(
             out,
-            "{},{},{},{},{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
             f.wall,
             f.position,
             f.pts,
@@ -204,7 +205,8 @@ fn csv(path: &Path, frames: &[Frame]) {
             t.ink,
             t.controls,
             t.end,
-            t.present
+            t.present,
+            t.shaped
         )
         .unwrap();
     }

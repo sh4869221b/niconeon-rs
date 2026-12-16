@@ -1,13 +1,13 @@
 {
   "variants": {
-    "base": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b"
+    "base": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b",
+    "gate": "a3fd781d552661d015437c91e538ce8c2fa61b41"
   },
-  "repeats": 3,
+  "repeats": 4,
   "scenes": [
     "dense",
     "burst",
-    "normal",
-    "none"
+    "normal"
   ],
   "rates": [
     2,
