@@ -6,13 +6,13 @@
   },
   "repeats": 3,
   "scenes": [
-    "dense",
+    "burst",
     "normal",
-    "burst"
+    "dense"
   ],
   "rates": [
-    2,
-    1
+    1,
+    2
   ],
   "proof": true,
   "verify_live": true,
@@ -26,5 +26,6 @@
   "balanced_order": true,
   "cycle": [
     "normal"
-  ]
+  ],
+  "large": true
 }
