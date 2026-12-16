@@ -1,4 +1,7 @@
 //! Public, anonymous reads only. This module never receives a media path.
+#[cfg(windows)]
+pub mod winhttp;
+
 use serde_json::{Value, json};
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
@@ -176,7 +179,7 @@ fn parse_threads(data: &Value) -> Comments {
             let text: String = body
                 .trim()
                 .chars()
-                .filter(|c| !c.is_control())
+                .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
                 .take(128)
                 .collect();
             if text.is_empty() {
@@ -193,14 +196,14 @@ fn parse_threads(data: &Value) -> Comments {
 }
 
 pub fn fetch(id: &VideoId, send: &Transport, cancelled: &AtomicBool) -> Comments {
-    let seconds = SystemTime::now()
+    let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_secs();
+        .as_millis();
     // Per-request correlation only. Never include a filename or persistent identifier.
-    let nonce = RandomState::new().hash_one(seconds) & 0xff_ffff_ffff;
+    let nonce = RandomState::new().hash_one(millis) & 0xff_ffff_ffff;
     let path = format!(
-        "/api/watch/v3_guest/{}?actionTrackId={nonce:010x}_{seconds}&noSideEffect=true",
+        "/api/watch/v3_guest/{}?actionTrackId={nonce:010x}_{millis}&noSideEffect=true",
         id.as_str()
     );
     let data = response(send(Request {

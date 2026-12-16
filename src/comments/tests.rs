@@ -79,7 +79,16 @@ fn follows_the_guest_contract_without_forwarding_extra_fields() {
                     req.path
                         .starts_with("/api/watch/v3_guest/sm9?actionTrackId=")
                 );
-                assert!(req.path.ends_with("&noSideEffect=true"));
+                let track = req
+                    .path
+                    .split_once('=')
+                    .unwrap()
+                    .1
+                    .strip_suffix("&noSideEffect=true")
+                    .unwrap();
+                let (nonce, millis) = track.split_once('_').unwrap();
+                assert!(nonce.len() == 10 && nonce.bytes().all(|b| b.is_ascii_alphanumeric()));
+                assert!(millis.len() == 13 && millis.bytes().all(|b| b.is_ascii_digit()));
                 assert!(req.post.is_none());
                 ok(sample_watch("sm9"))
             }
