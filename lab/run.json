@@ -1,37 +1,25 @@
 {
   "variants": {
-    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "ring": "0dfc5a9e77cc1c058ad06d41fa467f4892ff7e8a"
+    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
   },
-  "repeats": 3,
+  "repeats": 6,
   "scenes": [
-    "normal_540",
-    "dense_1080",
-    "normal_1080",
-    "dense_540"
+    "dense",
+    "normal"
   ],
   "rates": [
-    1,
-    2
+    1
   ],
   "proof": true,
-  "views": {
-    "normal_540": "960x590",
-    "dense_1080": "1920x1130",
-    "normal_1080": "1920x1130",
-    "dense_540": "960x590"
-  },
+  "clip": "clock60",
   "posted": [
-    "joint",
-    "ring"
+    "gate",
+    "joint"
   ],
   "scoped": [
-    "joint",
-    "ring"
+    "joint"
   ],
   "verify_live": true,
-  "balanced_order": true,
-  "clip": "clock1080",
-  "pattern": true,
-  "upload": true
+  "balanced_order": true
 }
