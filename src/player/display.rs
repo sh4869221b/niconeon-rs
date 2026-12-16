@@ -150,6 +150,10 @@ impl Display {
         self.set_comments(Vec::new());
     }
 
+    pub(super) fn has_visible_comments(&self) -> bool {
+        !self.timeline.visible.is_empty()
+    }
+
     pub fn set_comments(&mut self, rows: Vec<Comment>) {
         self.timeline = Timeline::new(rows);
     }

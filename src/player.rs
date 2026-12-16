@@ -12,6 +12,7 @@ use std::sync::Arc;
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::ValidateRect,
+    Media::{TIMERR_NOERROR, timeBeginPeriod, timeEndPeriod},
     System::LibraryLoader::GetModuleHandleW,
     UI::{HiDpi::*, Input::KeyboardAndMouse::VK_SPACE, Shell::*, WindowsAndMessaging::*},
 };
@@ -131,6 +132,28 @@ struct Movie {
     pending: Option<Pending>,
 }
 
+// Let short waits complete more predictably while captions are moving.
+// Pair each successful request with one release, including on errors or exit.
+struct CaptionTimer(bool);
+
+impl CaptionTimer {
+    const PERIOD_MS: u32 = 1;
+
+    fn request() -> Self {
+        Self(unsafe { timeBeginPeriod(Self::PERIOD_MS) } == TIMERR_NOERROR)
+    }
+}
+
+impl Drop for CaptionTimer {
+    fn drop(&mut self) {
+        if self.0 {
+            unsafe {
+                timeEndPeriod(Self::PERIOD_MS);
+            }
+        }
+    }
+}
+
 struct Player {
     window: HWND,
     display: Display,
@@ -139,6 +162,7 @@ struct Player {
     status: String,
     title: String,
     last_clock: Option<Clock>,
+    caption_timer: Option<CaptionTimer>,
 }
 
 impl Player {
@@ -152,10 +176,12 @@ impl Player {
             status: String::new(),
             title: String::new(),
             last_clock: None,
+            caption_timer: None,
         })
     }
 
     fn reset(&mut self) {
+        self.caption_timer = None;
         // Dropping Pending detaches this movie's reply, including same-ID reopens.
         self.movie = None;
         self.display.clear_movie();
@@ -285,6 +311,17 @@ impl Player {
         }
         if self.render()? {
             self.display.present()?;
+        }
+        if self
+            .last_clock
+            .is_some_and(|clock| !clock.paused && !clock.ended)
+            && self.display.has_visible_comments()
+            && !unsafe { IsIconic(self.window).as_bool() }
+        {
+            // Keep a failed request too, so it is not retried on every frame.
+            self.caption_timer.get_or_insert_with(CaptionTimer::request);
+        } else {
+            self.caption_timer = None;
         }
         Ok(true)
     }
