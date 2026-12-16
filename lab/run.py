@@ -133,6 +133,10 @@ def run(temp):
                                LAB_RATE=str(rate), LAB_SCENE=scene)
                     if "timer_probe_ms" in config:
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
+                    env["LAB_RENDER_POLICY"]=tag
+                    if config.get("overlay_only", False):
+                        assert config.get("fixed_only") and not config.get("upload") and not config.get("labels")
+                        env["LAB_OVERLAY_ONLY"]="1"
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
                     if tag in config.get("scoped", []):
@@ -184,6 +188,8 @@ def run(temp):
                     summary = {}
                     for path in sorted(folder.glob("*.csv")):
                         summary[path.stem] = stats(path)
+                        if "LAB_OVERLAY_ONLY" in env:
+                            assert all(summary[path.stem][k] is None for k in ("present","controls","transfer","upload"))
                         print("TIMES", label, path.stem, json.dumps(summary[path.stem], separators=(",",":")))
                     if not config.get("fixed_only", False) and not all(x in summary for x in ("first", "replay")):
                         raise RuntimeError("missing playback data")
