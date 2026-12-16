@@ -8,6 +8,10 @@ const MIN_GAP_MS: u64 = 250;
 // all fall between two ticks. Excess comments may be skipped, never delayed.
 const MAX_LAYOUTS: usize = LANES * (FLIGHT_MS / MIN_GAP_MS) as usize;
 
+fn gap_ms(width: f32, length: f32) -> f32 {
+    (length + 12.0) / (width + length) * FLIGHT_MS as f32
+}
+
 pub struct Line<T> {
     pub layout: T,
     pub lane: usize,
@@ -80,7 +84,20 @@ impl<T> Timeline<T> {
             {
                 continue;
             }
+            // These rows used to consume a layout even when the previous line
+            // alone ruled out every lane. Keep charging the same per-draw budget.
             layouts += 1;
+            if occupied[..count].iter().all(|slot| {
+                slot.is_some_and(|(start, previous)| {
+                    let elapsed = row.time_ms - start;
+                    // Longer text can only increase the required gap. Leave a
+                    // millisecond at the boundary for f32 rounding. For widths
+                    // <= 12 even the minimum gap spans the entire flight.
+                    elapsed < MIN_GAP_MS || elapsed as f32 + 1.0 < gap_ms(width, previous)
+                })
+            }) {
+                continue;
+            }
             let Some((layout, length)) = prepare(&row.text) else {
                 continue;
             };
@@ -91,9 +108,8 @@ impl<T> Timeline<T> {
                 // A gap is needed both when this line enters and when its
                 // predecessor exits. The longer line sets the tighter bound.
                 let longest = previous.max(length);
-                let gap = (longest + 12.0) / (width + longest);
                 let elapsed = row.time_ms - start;
-                elapsed >= MIN_GAP_MS && elapsed as f32 >= gap * FLIGHT_MS as f32
+                elapsed >= MIN_GAP_MS && elapsed as f32 >= gap_ms(width, longest)
             };
             if let Some(lane) = (0..count)
                 .filter(|&i| can_fit(&occupied[i]))
@@ -163,6 +179,33 @@ mod tests {
         for ms in [2100, 3000, 3999] {
             assert!(track.visible[0].left(ms, 900.0) + 80.0 < track.visible[1].left(ms, 900.0));
         }
+    }
+
+    #[test]
+    fn blocked_rows_skip_shaping_but_still_count_towards_the_draw_limit() {
+        let mut times = vec![0];
+        times.extend([250; MAX_LAYOUTS - 1]);
+        times.extend([3000, 3501]);
+        let mut track = rows(&times);
+        track.advance(3500, 900.0, 26.0, |text| {
+            assert_eq!(text, "0");
+            Some((text.to_owned(), 900.0))
+        });
+        assert_eq!(track.visible.len(), 1);
+        track.advance(3501, 900.0, 26.0, measure);
+        assert_eq!(track.visible[1].layout, "3501");
+    }
+
+    #[test]
+    fn previous_width_does_not_hide_an_eligible_neighboring_lane() {
+        let mut track = rows(&[0, 1, 250, 251]);
+        track.advance(251, 900.0, 52.0, |text| {
+            assert_ne!(text, "250");
+            Some((text.to_owned(), if text == "0" { 900.0 } else { 40.0 }))
+        });
+        assert_eq!(track.visible.len(), 3);
+        assert_eq!(track.visible[2].lane, 1);
+        assert_eq!(track.visible[2].layout, "251");
     }
 
     #[test]
