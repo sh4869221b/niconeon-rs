@@ -472,48 +472,6 @@ fn surface_check(p: &mut Player, path: &Path, dir: &Path, managed: bool) -> Resu
 }
 
 // WIC reference vs the texture actually kept by the player, after timing stops.
-
-fn decoded_proof(p: &mut Player, dir: &Path) -> Result<()> {
-    let start = Instant::now();
-    let mut pts_set = std::collections::BTreeSet::new();
-    let mut started = false;
-    unsafe {
-        SendMessageW(
-            p.window,
-            WM_KEYDOWN,
-            Some(WPARAM(VK_SPACE.0 as usize)),
-            None,
-        );
-    }
-    loop {
-        assert!(start.elapsed() < Duration::from_secs(25));
-        assert!(p.step()?);
-        let clock = p.last_clock.unwrap();
-        if !started && !clock.ended && clock.time_ms < 2500 {
-            started = true;
-        }
-        if !started {
-            continue;
-        }
-        if let Some(pts) = p.movie.as_ref().unwrap().video.pts
-            && pts > 0
-            && ((pts + 166_666) * 30 / 10_000_000) % 6 == 0
-            && pts_set.insert(pts)
-        {
-            let texture: ID3D11Texture2D =
-                unsafe { p.display.frame.as_ref().unwrap().GetSurface()?.cast()? };
-            let bytes = texture_bytes(&texture)?;
-            assert_eq!(bytes.len(), 1920 * 1080 * 4);
-            fs::write(dir.join(format!("decoded-{pts}.raw")), bytes).unwrap();
-        }
-        if clock.ended {
-            break;
-        }
-    }
-    assert!(pts_set.len() >= 5);
-    Ok(())
-}
-
 fn compare_upload(p: &Player) -> Result<Value> {
     let original = p.movie.as_ref().unwrap().video.surface.as_ref().unwrap();
     let bitmap = p.display.frame.as_ref().unwrap();
@@ -734,7 +692,7 @@ fn profile_synthetic() -> Result<()> {
     let dir = PathBuf::from(std::env::var_os("LAB_DIR").unwrap());
     let path = dir.join("テスト [sm9].mp4");
     fs::copy(std::env::var_os("LAB_CLIP").unwrap(), &path).unwrap();
-    let rows = synthetic(&scene);
+    let rows = synthetic(scene.split('_').next().unwrap());
     let count = rows.len();
     let entries: Vec<_> = rows
         .iter()
@@ -775,7 +733,15 @@ fn profile_synthetic() -> Result<()> {
         assert_ne!(unsafe { SetTimer(Some(p.window), 1, ms, None) }, 0);
     }
     let init_ns = start.elapsed().as_nanos() as u64;
-    if std::env::var_os("LAB_LARGE").is_some() {
+    let requested: Option<(i32, i32)> = std::env::var("LAB_VIEW")
+        .ok()
+        .map(|v| {
+            let (w, h) = v.split_once('x').unwrap();
+            (w.parse().unwrap(), h.parse().unwrap())
+        })
+        .or_else(|| std::env::var_os("LAB_LARGE").map(|_| (1920, 1130)));
+    if let Some((client_w, client_h)) = requested {
+        assert!((360..=2560).contains(&client_w) && (270..=1490).contains(&client_h));
         unsafe {
             let mut rc = RECT::default();
             GetClientRect(p.window, &mut rc)?;
@@ -786,8 +752,8 @@ fn profile_synthetic() -> Result<()> {
                 None,
                 0,
                 0,
-                1920 + (window.right - window.left) - rc.right,
-                1130 + (window.bottom - window.top) - rc.bottom,
+                client_w + (window.right - window.left) - rc.right,
+                client_h + (window.bottom - window.top) - rc.bottom,
                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
             )?;
         }
@@ -809,8 +775,8 @@ fn profile_synthetic() -> Result<()> {
             bounds.bottom,
         )
     };
-    if std::env::var_os("LAB_LARGE").is_some() {
-        assert_eq!((width, height), (1920, 1130), "client clamped");
+    if let Some(dims) = requested {
+        assert_eq!((width, height), dims, "client clamped");
     }
     let status = format!("sm9　コメント {count} 件");
     if std::env::var_os("LAB_SURFACES").is_some() {
@@ -836,14 +802,29 @@ fn profile_synthetic() -> Result<()> {
         fs::remove_file(path).unwrap();
         return Ok(());
     }
+    struct Period(u32);
+    impl Drop for Period {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = windows::Win32::Media::timeEndPeriod(self.0);
+            }
+        }
+    }
+    let period = std::env::var("LAB_PERIOD").ok().map(|v| {
+        let ms: u32 = v.parse().unwrap();
+        assert!((1..=8).contains(&ms));
+        assert_eq!(unsafe { windows::Win32::Media::timeBeginPeriod(ms) }, 0);
+        Period(ms)
+    });
     let first = live(&mut p, &path, rate, false, &status)?;
     let replay = live(&mut p, &path, rate, true, &status)?;
+    drop(period);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     csv(&dir.join("first.csv"), &first.frames);
     csv(&dir.join("replay.csv"), &replay.frames);
     let metadata = json!({
         "scene":scene,"count":count,"width":width,"height":height,"adapter":adapter,
-        "direct_video":p.movie.as_ref().unwrap().video.direct(),"init_ns":init_ns, "first":first.meta, "replay":replay.meta
+        "init_ns":init_ns, "first":first.meta, "replay":replay.meta
     });
     fs::write(dir.join("meta.json"), metadata.to_string()).unwrap();
     eprintln!("LAB {metadata}");
@@ -851,9 +832,6 @@ fn profile_synthetic() -> Result<()> {
         let result =
             compare_upload(&p).unwrap_or_else(|e| json!({"error":format!("{:08x}",e.code().0)}));
         fs::write(dir.join("source.json"), result.to_string()).unwrap();
-    }
-    if std::env::var_os("LAB_VIDEO_PROOF").is_some() {
-        decoded_proof(&mut p, &dir)?;
     }
     if first.trace.is_some() {
         let proof =
