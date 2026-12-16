@@ -21,10 +21,6 @@ def inject(root):
                 (end, f"crate::player::smoke::record(|t| t.{label} = lab_start_{label}.elapsed().as_nanos() as u64);\n        " + end)]
 
     patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",\n    "Win32_System_WindowsProgramming",'))
-    video = root/"src/player/media.rs"
-    mapped = "pub(super) struct VideoFrame {" in video.read_text(encoding="utf-8")
-    kind = 'VideoFrame' if mapped else 'IWICBitmap'
-    transfer_start = "let transfer = |target: &IWICBitmap| {" if mapped else "self.engine\n                .TransferVideoFrame("
     patch("src/player/media.rs",
           ("    pub fn open(path: &Path) -> Result<Self> {", """    pub fn open(path: &Path) -> Result<Self> {
         Self::test_engine(path, None)
@@ -34,25 +30,20 @@ def inject(root):
                 attributes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, device)?;
             }
             let engine = factory.CreateInstance(0, &attributes)?;"""),
-          (f"    surface: Option<{kind}>,", f"    pub(super) surface: Option<{kind}>,"),
+          ("    surface: Option<IWICBitmap>,", "    pub(super) surface: Option<IWICBitmap>,"),
           ("    engine: IMFMediaEngine,", "    pub(super) engine: IMFMediaEngine,"),
           ("            player.engine.Play()?;", """            let rate: f64 = std::env::var("LAB_RATE").unwrap().parse().unwrap();
             player.engine.SetDefaultPlaybackRate(rate)?;
             player.engine.SetPlaybackRate(rate)?;
             player.engine.Play()?;"""),
-          *timer("transfer", transfer_start, "self.pts = Some(pts);"))
+          *timer("transfer", "self.engine\n                .TransferVideoFrame(", "self.pts = Some(pts);"))
     patch("src/player.rs",
-          ("let events = EVENTS.take();", """let events = EVENTS.take();
-        if events.toggle || events.open.is_some() { smoke::event_consumed(); }"""),
           ("        WM_DROPFILES => {", """        WM_GETMINMAXINFO => unsafe {
             // Let the lab back buffer exceed the remote desktop's tracking bounds.
             let limits = &mut *(lp.0 as *mut MINMAXINFO);
             limits.ptMaxTrackSize = POINT { x: 4096, y: 4096 };
         },
         WM_DROPFILES => {"""),
-          ("                    self.display.set_comments(rows);", """                    let started = std::time::Instant::now();
-                    self.display.set_comments(rows);
-                    smoke::SUBMIT_NS.set(Some(started.elapsed().as_nanos() as u64));"""),
           *timer("upload", "self.display.update_frame(frame)?;", "dirty = true;\n            if first"),
           ("if self.render()? {\n            self.display.present()?;", """let render = std::time::Instant::now();
         if self.render()? {
@@ -118,8 +109,6 @@ def inject(root):
     paced = "false"
     if "caption_timer: Option<CaptionTimer>" in player_text:
         field = "active" if "struct CaptionTimer {" in player_text else "0"
-        if "source: Option<Owned<HANDLE>>" in player_text:
-            field = "source.is_some()"
         paced = "self.caption_timer.as_ref().is_some_and(|timer|timer." + field + ")"
     elif "timer_unavailable: bool" in player_text:
         paced = "self.timer.is_some()"
@@ -130,6 +119,34 @@ def inject(root):
     with display.open("a", encoding="utf-8") as dest:
         dest.write("""
 impl Display {
+    // Match the 1920x1080 letterboxing from Display::movie. Clear the
+    // background independently of the measured caption-only draw.
+    pub(super) fn lab_prepare_overlay(&mut self, window: HWND) -> Result<D2D_RECT_F> {
+        let mut client=RECT::default();
+        unsafe { GetClientRect(window,&mut client)?; }
+        self.resize(client.right as u32,client.bottom as u32)?;
+        let (w,h)=(client.right as f32,client.bottom as f32);
+        let dpi=unsafe{GetDpiForWindow(window)}.max(96) as f32 / 96.0;
+        let s=dpi.min(w/520.0).min(h/300.0);
+        let bottom=h-50.0*s;
+        let zoom=(w/1920.0).min(bottom/1080.0);
+        let (width,height)=(zoom*1920.0,zoom*1080.0);
+        let (x,y)=((w-width)*0.5,(bottom-height)*0.5);
+        unsafe {
+            self.context.BeginDraw();
+            self.context.Clear(Some(&color(0x274253)));
+            self.context.EndDraw(None,None)?;
+        }
+        Ok(rect(x,y,x+width,y+height))
+    }
+    pub(super) fn lab_overlay_only(&mut self, now: u64, area: D2D_RECT_F)->Result<()> {
+        unsafe {self.context.BeginDraw();}
+        let result=self.captions(now, area);
+        let end=std::time::Instant::now();
+        unsafe {self.context.EndDraw(None,None)?;}
+        crate::player::smoke::record(|t|t.end=end.elapsed().as_nanos() as u64);
+        result
+    }
     pub(super) fn measure_reference(&self, text: &str, step: f32) -> Option<((), f32)> {
         let style = self.format(step * 0.68, true).ok()?;
         unsafe {
@@ -151,14 +168,6 @@ impl Display {
           ("self.visible.push(Line {", "self.visible.push(Line {\n                    index: (self.next + offset) as u32,"),
           ("    start: u64,\n    width: f32,", "    pub(crate) start: u64,\n    pub(crate) width: f32,"))
     patch("src/player/smoke.rs",
-          ("SendMessageW(window, WM_DROPFILES, Some(WPARAM(block.0 as usize)), None);", """if std::env::var_os("LAB_POSTED").is_some() {
-            if let Err(err) = PostMessageW(Some(window), WM_DROPFILES, WPARAM(block.0 as usize), LPARAM(0)) {
-                DragFinish(HDROP(block.0 as *mut _));
-                return Err(err);
-            }
-        } else {
-            SendMessageW(window, WM_DROPFILES, Some(WPARAM(block.0 as usize)), None);
-        }"""),
           ("    let wide: Vec<u16> = path.as_os_str()", """    send_drop_from_path(window, &path)
 }
 
@@ -167,40 +176,6 @@ fn send_drop_from_path(window: HWND, path: &Path) -> Result<()> {
     with (root / "src/player/smoke.rs").open("a", encoding="utf-8") as dest:
         dest.write("\n" + (HERE / "probe.rs").read_text(encoding="utf-8"))
 
-    if mapped:
-        patch("src/player/media.rs",
-            ("            let section = windows::core::Owned::new(CreateFileMappingW(", """            if fault_mode()=="allocate" {return Err(E_FAIL.into());}
-            let section = windows::core::Owned::new(CreateFileMappingW("""),
-            ("            let view = MapViewOfFile(", """            if fault_mode()=="view" {return Err(E_FAIL.into());}
-            let view = MapViewOfFile("""),
-            ("            if let Err(error) = transfer(&frame.bitmap) {", """            let refuse = frame.pixels.is_some() && (fault_mode()=="first" || (fault_mode()=="later" && self.pts.is_some()));
-            let result = if refuse {Err(windows::core::Error::from(E_FAIL))}else{transfer(&frame.bitmap)};
-            if let Err(error) = result {"""),
-            ("""                && target
-                    .CopyFromMemory(None, p.view.Value.cast_const(), p.pitch)
-                    .is_ok()""","""                && {
-                    let ok = fault_mode()!="copy" && target.CopyFromMemory(None,p.view.Value.cast_const(),p.pitch).is_ok();
-                    if ok { REFRESH.set(REFRESH.get()+1); }
-                    ok
-                }"""))
-        with video.open("a",encoding="utf-8") as dest:
-            dest.write("""
-impl VideoFrame {
-    pub(super) fn for_proof(source:&IWICBitmap)->Self {
-        Self {bitmap:source.clone(), pixels:None}
-    }
-}
-thread_local! { pub(super) static REFRESH:std::cell::Cell<u32>=std::cell::Cell::new(0); }
-fn fault_mode()-> &'static str {
-   static MODE:std::sync::OnceLock<String>=std::sync::OnceLock::new();
-   MODE.get_or_init(||std::env::var("LAB_FAULT").unwrap_or_default())
-}
-""")
-        patch("src/player/smoke.rs",
-            ("let original = p.movie.as_ref().unwrap().video.surface.as_ref().unwrap();","let original=&p.movie.as_ref().unwrap().video.surface.as_ref().unwrap().bitmap;"),
-            ("p.display.update_frame(&bitmap)?;","p.display.update_frame(&super::media::VideoFrame::for_proof(&bitmap))?;"),
-            (".update_frame(if i % 2 == 0 { &bitmap } else { image })?;",".update_frame(&super::media::VideoFrame::for_proof(if i % 2 == 0 { &bitmap } else { image }))?;"),
-            ('"copies":0,','"copies":super::media::REFRESH.get(),'))
 
 if __name__ == "__main__":
     inject(Path(sys.argv[1]))
