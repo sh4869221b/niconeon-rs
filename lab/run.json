@@ -1,32 +1,34 @@
 {
   "variants": {
     "before": "6cc8c993d237a6d76fcd7fec4ac6904ae65fca14",
-    "recent": "9011690da631616391c4e6b2deda122de936b100",
-    "filter": "2cbfe928d20891fcf4199c57ecde758be6eefb3c"
+    "mapped": "932a91829105111cb45c51868dd24064c5b0ecfe"
   },
-  "repeats": 6,
+  "repeats": 4,
   "scenes": [
-    "normal_540",
+    "normal",
+    "dense",
+    "burst",
     "none"
   ],
   "rates": [
-    1
+    1,
+    2
   ],
   "proof": true,
-  "views": {
-    "normal_540": "960x590",
-    "none": "960x590"
-  },
+  "balanced_order": true,
   "posted": [
     "before",
-    "recent",
-    "filter"
+    "mapped"
   ],
   "scoped": [
     "before",
-    "recent",
-    "filter"
+    "mapped"
   ],
-  "balanced_order": true,
-  "verify_live": true
+  "verify_live": true,
+  "cross_clock": true,
+  "large": false,
+  "pattern": true,
+  "mapped": [
+    "mapped"
+  ]
 }
