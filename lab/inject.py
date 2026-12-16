@@ -83,6 +83,8 @@ def inject(root):
               ("if let Some(commands) = line", "let anchor=if self.audit_anchor { y } else { 0.0 }; if !self.audit_direct && let Some((commands,base_y)) = line"),
               ("self.record_layout(&line.layout.text, radius).ok()", "self.record_layout(&line.layout.text, radius, anchor).ok().map(|cmd|(cmd,anchor))"),
               ("Some(&Vector2 { x, y }),", "Some(&Vector2 { x, y:y-*base_y }),"))
+    if "if let Some(cached) = layers {" in display_text:
+        patch("src/player/display.rs", ("if let Some(cached) = layers {","if !self.audit_direct && let Some(cached) = layers {"))
     if "fn control(" in display_text:
         patch("src/player/display.rs", ("        let slot = match align {","        if self.audit_direct { return self.label(text, area, size, rgb, align); }\n        let slot = match align {"))
     if "struct Caption {" in display_text:
