@@ -2,6 +2,7 @@
 //! on an ordinary GPU and the Windows software adapter (WARP).
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
+use std::cell::OnceCell;
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, RECT},
     Graphics::{
@@ -60,6 +61,11 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     Ok(device.ok_or(E_FAIL)?)
 }
 
+struct Caption {
+    layout: IDWriteTextLayout,
+    drawing: OnceCell<Option<ID2D1CommandList>>,
+}
+
 pub struct Display {
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -67,7 +73,8 @@ pub struct Display {
     brush: ID2D1SolidColorBrush,
     size: (u32, u32),
     frame: Option<ID2D1Bitmap1>,
-    timeline: Timeline<IDWriteTextLayout>,
+    timeline: Timeline<Caption>,
+    recorder: ID2D1DeviceContext,
 }
 
 impl Display {
@@ -96,6 +103,11 @@ impl Display {
                 .CreateDevice(&dxgi)?
                 .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
             context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+            let recorder = context
+                .GetDevice()?
+                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)?;
+            recorder.SetDpi(96.0, 96.0);
+            recorder.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let writer = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let brush = context.CreateSolidColorBrush(&color(PAPER), None)?;
             Ok(Self {
@@ -106,6 +118,7 @@ impl Display {
                 size: (0, 0),
                 frame: None,
                 timeline: Timeline::new(Vec::new()),
+                recorder,
             })
         }
     }
@@ -337,10 +350,53 @@ impl Display {
         )
     }
 
+    fn draw_layout(
+        &self,
+        context: &ID2D1DeviceContext,
+        layout: &IDWriteTextLayout,
+        x: f32,
+        y: f32,
+        radius: f32,
+    ) {
+        unsafe {
+            for (dx, dy) in [(-radius, 0.0), (radius, 0.0), (0.0, -radius), (0.0, radius)] {
+                context.DrawTextLayout(
+                    Vector2 {
+                        x: x + dx,
+                        y: y + dy,
+                    },
+                    layout,
+                    self.ink(0x000000),
+                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                );
+            }
+            context.DrawTextLayout(
+                Vector2 { x, y },
+                layout,
+                self.ink(0xffffff),
+                D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+            );
+        }
+    }
+
+    fn record_layout(&self, layout: &IDWriteTextLayout, radius: f32) -> Result<ID2D1CommandList> {
+        unsafe {
+            let commands = self.recorder.CreateCommandList()?;
+            self.recorder.SetTarget(&commands);
+            self.recorder.BeginDraw();
+            self.draw_layout(&self.recorder, layout, 0.0, 0.0, radius);
+            let result = self.recorder.EndDraw(None, None);
+            self.recorder.SetTarget(None);
+            result?;
+            commands.Close()?;
+            Ok(commands)
+        }
+    }
+
     fn captions(&mut self, now: u64, area: D2D_RECT_F) -> Result<()> {
         let width = area.right - area.left;
         let height = area.bottom - area.top;
-        let step = Timeline::<IDWriteTextLayout>::row_height(height);
+        let step = Timeline::<Caption>::row_height(height);
         let style = self.format(step * 0.68, true)?;
         let writer = &self.writer;
         self.timeline.advance(now, width, height, |text| unsafe {
@@ -354,7 +410,13 @@ impl Display {
                 .ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
-            Some((layout, metrics.width))
+            Some((
+                Caption {
+                    layout,
+                    drawing: OnceCell::new(),
+                },
+                metrics.width,
+            ))
         });
         unsafe {
             self.context
@@ -363,23 +425,21 @@ impl Display {
                 let x = area.left + line.left(now, width);
                 let y = area.top + step * line.lane as f32;
                 let radius = (step * 0.04).max(1.0);
-                for (dx, dy) in [(-radius, 0.0), (radius, 0.0), (0.0, -radius), (0.0, radius)] {
-                    self.context.DrawTextLayout(
-                        Vector2 {
-                            x: x + dx,
-                            y: y + dy,
-                        },
-                        &line.layout,
-                        self.ink(0x000000),
-                        D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
+                if let Some(commands) = line
+                    .layout
+                    .drawing
+                    .get_or_init(|| self.record_layout(&line.layout.layout, radius).ok())
+                {
+                    self.context.DrawImage(
+                        commands,
+                        Some(&Vector2 { x, y }),
+                        None,
+                        D2D1_INTERPOLATION_MODE_LINEAR,
+                        D2D1_COMPOSITE_MODE_SOURCE_OVER,
                     );
+                } else {
+                    self.draw_layout(&self.context, &line.layout.layout, x, y, radius);
                 }
-                self.context.DrawTextLayout(
-                    Vector2 { x, y },
-                    &line.layout,
-                    self.ink(0xffffff),
-                    D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
-                );
             }
             self.context.PopAxisAlignedClip();
         }
