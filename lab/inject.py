@@ -138,17 +138,6 @@ impl Display {
           ("for row in &self.comments[self.next..end] {", "for (offset,row) in self.comments[self.next..end].iter().enumerate() {"),
           ("self.visible.push(Line {", "self.visible.push(Line {\n                    index: (self.next + offset) as u32,"),
           ("    start: u64,\n    width: f32,", "    pub(crate) start: u64,\n    pub(crate) width: f32,"))
-    patch("src/player.rs", ("mod smoke;","pub(crate) mod smoke;"))
-    patch("src/player/display.rs",
-          ("for line in &self.timeline.visible {", "for line in &self.timeline.visible {\n                let sample = std::time::Instant::now();"),
-          ("            }\n            self.context.PopAxisAlignedClip();", """                crate::player::smoke::item_time(now, line.index, x, line.width, sample.elapsed().as_nanos() as u64,false);
-            }
-            self.context.PopAxisAlignedClip();"""))
-    patch("src/timeline.rs",
-          ("let Some((layout, length)) = prepare(&row.text) else {", """let begin = std::time::Instant::now();
-            let Some((layout, length)) = prepare(&row.text) else {"""),
-          ("            let can_fit = |slot:", """            crate::player::smoke::item_time(now,(self.next+offset) as u32,0.0,length,begin.elapsed().as_nanos() as u64,true);
-            let can_fit = |slot:"""))
     patch("src/player/smoke.rs",
           ("    let wide: Vec<u16> = path.as_os_str()", """    send_drop_from_path(window, &path)
 }

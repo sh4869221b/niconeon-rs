@@ -81,6 +81,13 @@ def stats(path):
         summary["wall"] = timing([b["wall"] - a["wall"] for a,b in zip(rows,rows[1:])])
         video = [r for i,r in enumerate(rows) if i == 0 or r["pts"] != rows[i-1]["pts"]]
         summary["video_dt"] = timing([b["wall"] - a["wall"] for a,b in zip(video,video[1:])])
+        # On a replay the clock can restart before the first new bitmap.
+        # Keep that interval in readiness, separate from steady video cadence.
+        fresh = [r for r in rows if r["transfer"]]
+        fresh = [r for i,r in enumerate(fresh) if not i or fresh[i-1]["pts"] != r["pts"]]
+        summary["fresh_start"] = round(fresh[0]["wall"]/1e6, 3)
+        summary["fresh_count"] = len(fresh)
+        summary["fresh_video_dt"] = timing([b["wall"]-a["wall"] for a,b in zip(fresh,fresh[1:])])
         summary["caption_dt"] = timing([b["wall"] - a["wall"] for a,b in zip(rows,rows[1:])
                                         if a["visible"] and b["visible"] and a["ms"] != b["ms"]])
     return summary

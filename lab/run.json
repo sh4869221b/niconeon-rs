@@ -1,21 +1,24 @@
 {
   "variants": {
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "groups": "811794ee1c702ec31b7107e1f558f40b9f67007f"
+    "zero": "e81d962c77aeb40809ea36f44e3a6f2198f5efce",
+    "transform": "04a4c7de5deeb31f959089f71c71731941453e3c"
   },
-  "repeats": 2,
+  "repeats": 3,
   "scenes": [
-    "normal",
     "dense",
+    "normal",
     "burst"
   ],
   "rates": [
+    2,
     1
   ],
   "proof": true,
-  "large": true,
   "verify_live": true,
+  "balanced_order": true,
   "recorded": [
-    "groups"
+    "zero",
+    "transform"
   ]
 }

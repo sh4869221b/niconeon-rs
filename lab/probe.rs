@@ -28,46 +28,6 @@ pub(super) fn record(f: impl FnOnce(&mut Times)) {
     TIMES.set(t);
 }
 
-// Diagnostic only. Per-row samples are collected separately from timing
-// comparisons, with a preallocated buffer and all I/O deferred until replay.
-struct ItemTime {
-    now: u64,
-    index: u32,
-    x: f32,
-    width: f32,
-    ns: u64,
-    shaping: bool,
-}
-thread_local! { static ITEM_TIMES: std::cell::RefCell<Vec<ItemTime>> =
-std::cell::RefCell::new(Vec::with_capacity(100_000)); }
-
-pub(crate) fn item_time(now: u64, index: u32, x: f32, width: f32, ns: u64, shaping: bool) {
-    ITEM_TIMES.with_borrow_mut(|items| {
-        items.push(ItemTime {
-            now,
-            index,
-            x,
-            width,
-            ns,
-            shaping,
-        })
-    });
-}
-
-fn save_items(dir: &Path, name: &str, items: &[ItemTime]) {
-    let mut data = BufWriter::new(fs::File::create(dir.join(format!("items-{name}.txt"))).unwrap());
-    writeln!(data, "now,index,x,width,ns,shaping").unwrap();
-    for t in items {
-        writeln!(
-            data,
-            "{},{},{:.3},{:.3},{},{}",
-            t.now, t.index, t.x, t.width, t.ns, t.shaping as u8
-        )
-        .unwrap();
-    }
-    data.flush().unwrap();
-}
-
 fn synthetic(name: &str) -> Vec<Comment> {
     let mut rows = Vec::new();
     let count = match name {
@@ -725,7 +685,6 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         }
     }
     out.flush().unwrap();
-    save_items(dir, "fixed", &ITEM_TIMES.take());
     csv(&dir.join("fixed.csv"), &trace);
     let (ws, peak) = memory()?;
     let extra =
@@ -743,16 +702,6 @@ fn profile_synthetic() -> Result<()> {
     let path = dir.join("テスト [sm9].mp4");
     fs::copy(std::env::var_os("LAB_CLIP").unwrap(), &path).unwrap();
     let rows = synthetic(scene.split('_').next().unwrap());
-    fs::write(
-        dir.join("rows.json"),
-        json!(
-            rows.iter()
-                .map(|row| (&row.text, row.time_ms))
-                .collect::<Vec<_>>()
-        )
-        .to_string(),
-    )
-    .unwrap();
     let count = rows.len();
     let entries: Vec<_> = rows
         .iter()
@@ -876,14 +825,9 @@ fn profile_synthetic() -> Result<()> {
         assert_eq!(unsafe { windows::Win32::Media::timeBeginPeriod(ms) }, 0);
         Period(ms)
     });
-    ITEM_TIMES.with_borrow_mut(|v| v.clear());
     let first = live(&mut p, &path, rate, false, &status)?;
-    let first_items = ITEM_TIMES.replace(Vec::with_capacity(100_000));
     let replay = live(&mut p, &path, rate, true, &status)?;
-    let replay_items = ITEM_TIMES.replace(Vec::with_capacity(100_000));
     drop(period);
-    save_items(&dir, "first", &first_items);
-    save_items(&dir, "replay", &replay_items);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
     csv(&dir.join("first.csv"), &first.frames);
     csv(&dir.join("replay.csv"), &replay.frames);
