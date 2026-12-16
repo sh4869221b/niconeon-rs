@@ -4,13 +4,14 @@
     "fine": "a2314193147a43d635fc10b05d0b47082b504041",
     "responsive": "d5a5638e8dd2fcbdb36cfc42d53fb6b5a3612cde"
   },
-  "repeats": 6,
+  "repeats": 3,
   "scenes": [
-    "normal",
+    "dense",
     "burst",
-    "dense"
+    "normal"
   ],
   "rates": [
+    2,
     1
   ],
   "proof": true,
@@ -22,6 +23,5 @@
   ],
   "cycle": [
     "normal"
-  ],
-  "large": true
+  ]
 }
