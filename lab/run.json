@@ -4,48 +4,20 @@
     "groups": "811794ee1c702ec31b7107e1f558f40b9f67007f",
     "glyphs": "542510e54c3816b213052774b42d297d1170243a"
   },
-  "repeats": 1,
+  "repeats": 4,
   "scenes": [
-    "burst_720",
-    "dense_540",
-    "mixed_540",
-    "normal_540",
-    "dense_720",
-    "burst_540",
-    "mixed_900",
-    "dense_1080",
-    "unique_odd",
-    "mixed_odd",
-    "repeat_odd",
-    "simultaneous_720"
+    "dense",
+    "normal",
+    "burst",
+    "mixed"
   ],
   "rates": [
-    1
+    1,
+    2
   ],
   "proof": true,
-  "views": {
-    "burst_720": "1280x770",
-    "dense_540": "960x590",
-    "mixed_540": "960x590",
-    "normal_540": "960x590",
-    "dense_720": "1280x770",
-    "burst_540": "960x590",
-    "mixed_900": "1600x950",
-    "dense_1080": "1920x1130",
-    "unique_odd": "1159x706",
-    "mixed_odd": "813x740",
-    "repeat_odd": "1032x727",
-    "simultaneous_720": "1280x770"
-  },
   "fixed_only": true,
-  "labels": true,
-  "every": true,
-  "edges": true,
   "recorded": [
-    "groups",
-    "glyphs"
-  ],
-  "audit": [
     "groups",
     "glyphs"
   ]

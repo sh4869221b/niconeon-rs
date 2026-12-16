@@ -20,7 +20,7 @@ def inject(root):
         return [(start, f"let lab_start_{label} = std::time::Instant::now();\n        " + start),
                 (end, f"crate::player::smoke::record(|t| t.{label} = lab_start_{label}.elapsed().as_nanos() as u64);\n        " + end)]
 
-    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",\n    "Win32_Security_Cryptography",'))
+    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",'))
     patch("src/player/media.rs",
           ("    pub fn open(path: &Path) -> Result<Self> {", """    pub fn open(path: &Path) -> Result<Self> {
         Self::test_engine(path, None)
@@ -71,28 +71,11 @@ def inject(root):
           *timer("end", "unsafe {\n            self.context.EndDraw", "drawing?;"))
     display = root / "src/player/display.rs"
     display_text = display.read_text(encoding="utf-8")
-
-    patch("src/player/display.rs",
-          ("pub struct Display {","pub struct Display {\n    pub(super) audit_direct: bool,\n    pub(super) audit_anchor: bool,"),
-          ("            Ok(Self {\n                chain,", "            Ok(Self {\n                audit_direct: false, audit_anchor:false, chain,"))
-    if "self.record_layout(&line.layout.text, radius).ok()" in display_text:
-        patch("src/player/display.rs",
-              ("drawing: OnceCell<Option<ID2D1CommandList>>", "drawing: OnceCell<Option<(ID2D1CommandList,f32)>>"),
-              ("fn record_layout(&self, layout: &IDWriteTextLayout, radius: f32)", "fn record_layout(&self, layout: &IDWriteTextLayout, radius: f32, anchor:f32)"),
-              ("self.draw_layout(recorder, layout, 0.0, 0.0, radius);","self.draw_layout(recorder, layout, 0.0, anchor, radius);"),
-              ("if let Some(commands) = line", "let anchor=if self.audit_anchor { y } else { 0.0 }; if !self.audit_direct && let Some((commands,base_y)) = line"),
-              ("self.record_layout(&line.layout.text, radius).ok()", "self.record_layout(&line.layout.text, radius, anchor).ok().map(|cmd|(cmd,anchor))"),
-              ("Some(&Vector2 { x, y }),", "Some(&Vector2 { x, y:y-*base_y }),"))
-    if "if let Some(cached) = layers {" in display_text:
-        patch("src/player/display.rs", ("if let Some(cached) = layers {","if !self.audit_direct && let Some(cached) = layers {"))
-    if "fn control(" in display_text:
-        patch("src/player/display.rs", ("        let slot = match align {","        if self.audit_direct { return self.label(text, area, size, rgb, align); }\n        let slot = match align {"))
     if "struct Caption {" in display_text:
         patch("src/player/display.rs", ("struct Caption {", "pub(super) struct Caption {"))
     if "if let Some(runs) = cache {" in display_text:
-        patch("src/player/display.rs", ("if let Some(runs) = cache {","if !self.audit_direct && let Some(runs) = cache {"))
         count = 'self.timeline.visible.iter().filter(|line| matches!(line.layout.drawing.get(), Some(Some(_)))).count()'
-        direct = 'self.audit_direct=true;'
+        direct = ''
     elif "recorder: Option<ID2D1DeviceContext>" in display_text:
         count = 'self.timeline.visible.iter().filter(|line| matches!(line.layout.drawing.get(), Some(Some(_)))).count()'
         direct = 'self.recorder = None;'
