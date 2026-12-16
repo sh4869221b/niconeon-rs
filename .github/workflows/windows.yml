@@ -4,6 +4,7 @@ on:
     branches: [main]
   push:
     branches: [main]
+
 permissions:
   contents: read
 
@@ -15,6 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Check Windows playback prerequisites
         shell: pwsh
@@ -23,5 +25,48 @@ jobs:
             if (!(Test-Path "$env:windir\System32\$lib")) { throw "$lib missing" }
           }
           rustc -Vv
+          git rev-parse HEAD
       - run: cargo fmt --check
-      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Drop synthetic MP4 and verify decoded frames and moving glyphs
+        env:
+          NICONEON_TEST_FRAMES: 1
+        run: cargo test --release --locked -- --nocapture
+      - name: Build the trial package
+        shell: pwsh
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item target/release/niconeon-rs.exe, README.md dist
+          $commit = git rev-parse HEAD
+          $tree = git rev-parse 'HEAD^{tree}'
+          @("commit=$commit", "tree=$tree", "run=$env:GITHUB_RUN_ID") | Set-Content dist/source.txt -Encoding ascii
+          $sha = (Get-FileHash dist/niconeon-rs.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$sha  niconeon-rs.exe" | Set-Content dist/SHA256SUMS -Encoding ascii
+          Get-Content dist/source.txt, dist/SHA256SUMS
+      - name: Drop an ID-free file on the packaged executable
+        shell: pwsh
+        run: ./tests/windows-drop.ps1
+      - name: Upload trial ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: niconeon-rs-windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Convert synthetic test frames
+        if: always() && hashFiles('target/proof/*.ppm') != ''
+        shell: pwsh
+        run: |
+          Get-ChildItem target/proof/*.ppm | ForEach-Object {
+            magick $_.FullName "target/proof/$($_.BaseName).png"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - name: Upload synthetic test frames
+        if: always() && hashFiles('target/proof/*.png') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: synthetic-frames
+          path: target/proof/*.png
+          retention-days: 7
