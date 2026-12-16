@@ -1,7 +1,7 @@
 {
   "variants": {
     "gate": "d976672d9554426eb4cc2a95ea61023e6ad92ffa",
-    "brush": "366e9162b2de4ec29761e801080fc0a45e852fd1"
+    "cache": "f3dc26b8f6d16c1c4aa107dd861a4710521a210b"
   },
   "repeats": 4,
   "scenes": [
@@ -9,7 +9,8 @@
     "dense",
     "repeat",
     "unique",
-    "burst"
+    "burst",
+    "mixed"
   ],
   "rates": [
     2
