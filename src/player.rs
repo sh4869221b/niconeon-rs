@@ -12,10 +12,16 @@ use std::sync::Arc;
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::ValidateRect,
-    System::LibraryLoader::GetModuleHandleW,
+    System::{
+        LibraryLoader::GetModuleHandleW,
+        Threading::{
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW,
+            SYNCHRONIZATION_SYNCHRONIZE, SetWaitableTimer, TIMER_MODIFY_STATE,
+        },
+    },
     UI::{HiDpi::*, Input::KeyboardAndMouse::VK_SPACE, Shell::*, WindowsAndMessaging::*},
 };
-use windows::core::{Error, HSTRING, Result, w};
+use windows::core::{Error, HSTRING, Owned, Result, w};
 
 #[derive(Default)]
 struct Events {
@@ -131,6 +137,21 @@ struct Movie {
     pending: Option<Pending>,
 }
 
+// The window timer remains available for paused/idle input and older systems.
+// Close this synchronization timer as soon as playback stops or is minimized.
+fn playback_timer() -> Result<Owned<HANDLE>> {
+    unsafe {
+        let timer = Owned::new(CreateWaitableTimerExW(
+            None,
+            None,
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+            (TIMER_MODIFY_STATE | SYNCHRONIZATION_SYNCHRONIZE).0,
+        )?);
+        SetWaitableTimer(*timer, &-160_000, 16, None, None, false)?;
+        Ok(timer)
+    }
+}
+
 struct Player {
     window: HWND,
     display: Display,
@@ -139,6 +160,8 @@ struct Player {
     status: String,
     title: String,
     last_clock: Option<Clock>,
+    timer: Option<Owned<HANDLE>>,
+    timer_unavailable: bool,
 }
 
 impl Player {
@@ -152,6 +175,8 @@ impl Player {
             status: String::new(),
             title: String::new(),
             last_clock: None,
+            timer: None,
+            timer_unavailable: false,
         })
     }
 
@@ -272,16 +297,62 @@ impl Player {
         Ok(true)
     }
 
-    fn step(&mut self) -> Result<bool> {
+    fn dispatch(&mut self) -> Result<bool> {
+        let playing = self.last_clock.is_some_and(|c| !c.paused && !c.ended)
+            && self.movie.as_ref().is_some_and(|m| m.video.pts.is_some())
+            && !unsafe { IsIconic(self.window).as_bool() };
+        if !playing {
+            self.timer = None;
+        } else if self.timer.is_none() && !self.timer_unavailable {
+            self.timer = playback_timer().ok();
+            self.timer_unavailable = self.timer.is_none();
+        }
+
         let mut msg = MSG::default();
         unsafe {
-            match GetMessageW(&mut msg, None, 0, 0).0 {
-                -1 => return Err(Error::from_thread()),
-                0 => return Ok(false),
-                _ => {}
+            loop {
+                let Some(timer) = &self.timer else {
+                    match GetMessageW(&mut msg, None, 0, 0).0 {
+                        -1 => return Err(Error::from_thread()),
+                        0 => return Ok(false),
+                        _ => break,
+                    }
+                };
+                let signal = MsgWaitForMultipleObjectsEx(
+                    Some(&[**timer]),
+                    100,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                );
+                if signal == WAIT_FAILED || signal == WAIT_TIMEOUT {
+                    self.timer = None;
+                    self.timer_unavailable = true;
+                    continue;
+                }
+                // Dispatch queued input even when drawing takes longer than a tick.
+                if !PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                    return Ok(true);
+                }
+                if msg.message == WM_QUIT {
+                    return Ok(false);
+                }
+                if signal == WAIT_OBJECT_0
+                    || msg.message != WM_TIMER
+                    || msg.hwnd != self.window
+                    || msg.wParam.0 != 1
+                {
+                    break;
+                }
             }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+        }
+        Ok(true)
+    }
+
+    fn step(&mut self) -> Result<bool> {
+        if !self.dispatch()? {
+            return Ok(false);
         }
         if self.render()? {
             self.display.present()?;
