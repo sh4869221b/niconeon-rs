@@ -6,16 +6,25 @@
   },
   "repeats": 3,
   "scenes": [
-    "dense",
-    "normal",
-    "burst"
+    "dense_1080",
+    "dense_540",
+    "normal_540",
+    "burst_720",
+    "mixed_odd"
   ],
   "rates": [
-    2,
-    1
+    1,
+    2
   ],
   "proof": true,
-  "verify_live": true,
+  "views": {
+    "dense_1080": "1920x1130",
+    "dense_540": "960x590",
+    "normal_540": "960x590",
+    "burst_720": "1280x770",
+    "mixed_odd": "981x734"
+  },
+  "fixed_only": true,
   "balanced_order": true,
   "recorded": [
     "zero",
