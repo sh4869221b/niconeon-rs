@@ -173,7 +173,7 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
                 .recv_timeout(Duration::from_secs(15))
                 .unwrap();
         }
-        ok(json!({"threads":[{"comments":[{"body":"SYNC 123","vposMs":250}]}]}))
+        ok(json!({"threads":[{"comments":[{"body":"同期テスト","vposMs":250}]}]}))
     }))?;
     let hwnd = player.window;
     assert!(unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } & WS_EX_ACCEPTFILES.0 as isize != 0);
@@ -184,6 +184,8 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     })?;
     let first = sample(&mut player, "playing")?;
     assert!(first.pts >= 0 && first.caption_x.is_some());
+    assert!(player.movie.as_ref().unwrap().video.has_active_audio());
+    eprintln!("Media Engine reports an active audio stream");
     unsafe {
         SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None);
     }
@@ -195,6 +197,33 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     assert_eq!(held.ms, paused.ms);
     assert_eq!(held.caption_x, paused.caption_x);
     assert_eq!(held.green, paused.green);
+    // Resize the swap chain while paused. The last video frame must survive.
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            720,
+            570,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
+    }
+    let resized = sample(&mut player, "resized")?;
+    assert_eq!(resized.ms, held.ms);
+    assert!(resized.caption_x.is_some());
+    assert!(resized.green.abs_diff(held.green) <= 1);
+    unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            976,
+            629,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        )?;
+    }
     unsafe {
         SendMessageW(hwnd, WM_LBUTTONUP, None, None);
     }
@@ -209,6 +238,21 @@ fn drop_decode_overlay_pause_resume_and_replace() -> Result<()> {
     );
     until(&mut player, |_, c| c.time_ms >= 4350)?;
     assert!(sample(&mut player, "expired")?.caption_x.is_none());
+
+    until(&mut player, |_, clock| clock.ended)?;
+    unsafe {
+        SendMessageW(hwnd, WM_KEYDOWN, Some(WPARAM(VK_SPACE.0 as usize)), None);
+    }
+    until(&mut player, |_, c| {
+        !c.ended && !c.paused && (1100..3000).contains(&c.time_ms)
+    })?;
+    let replay = sample(&mut player, "replay")?;
+    assert!(replay.pts < resumed.pts && replay.caption_x.is_some());
+    assert_eq!(
+        calls.load(Ordering::Relaxed),
+        2,
+        "replay must reuse the same comments"
+    );
 
     // Keep a reply in flight while a file without an ID takes over.
     send_drop(hwnd, "late-sm11.mp4")?;

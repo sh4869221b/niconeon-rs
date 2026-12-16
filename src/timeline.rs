@@ -3,6 +3,10 @@ use crate::comments::Comment;
 
 const FLIGHT_MS: u64 = 4000;
 const LANES: usize = 12;
+const MIN_GAP_MS: u64 = 250;
+// Bound work for a single draw even when thousands of unusually long rows
+// all fall between two ticks. Excess comments may be skipped, never delayed.
+const MAX_LAYOUTS: usize = LANES * (FLIGHT_MS / MIN_GAP_MS) as usize;
 
 pub struct Line<T> {
     pub layout: T,
@@ -65,14 +69,18 @@ impl<T> Timeline<T> {
         for line in &self.visible {
             occupied[line.lane] = Some((line.start, line.width));
         }
+        let mut layouts = 0;
         for row in &self.comments[self.next..end] {
-            // Even a very dense burst cannot trigger unlimited text shaping.
+            if layouts == MAX_LAYOUTS {
+                break;
+            }
             if occupied[..count]
                 .iter()
-                .all(|slot| slot.is_some_and(|(start, _)| row.time_ms - start < 250))
+                .all(|slot| slot.is_some_and(|(start, _)| row.time_ms - start < MIN_GAP_MS))
             {
                 continue;
             }
+            layouts += 1;
             let Some((layout, length)) = prepare(&row.text) else {
                 continue;
             };
@@ -85,7 +93,7 @@ impl<T> Timeline<T> {
                 let longest = previous.max(length);
                 let gap = (longest + 12.0) / (width + longest);
                 let elapsed = row.time_ms - start;
-                elapsed >= 250 && elapsed as f32 >= gap * FLIGHT_MS as f32
+                elapsed >= MIN_GAP_MS && elapsed as f32 >= gap * FLIGHT_MS as f32
             };
             if let Some(lane) = (0..count)
                 .filter(|&i| can_fit(&occupied[i]))
@@ -155,6 +163,20 @@ mod tests {
         for ms in [2100, 3000, 3999] {
             assert!(track.visible[0].left(ms, 900.0) + 80.0 < track.visible[1].left(ms, 900.0));
         }
+    }
+
+    #[test]
+    fn excessive_candidates_do_not_stall_or_reappear_after_their_time() {
+        let mut track = rows(&[0; 12000]);
+        let mut attempts = 0;
+        track.advance(100, 800.0, 480.0, |_| {
+            attempts += 1;
+            None
+        });
+        assert_eq!(attempts, MAX_LAYOUTS);
+        track.advance(110, 800.0, 480.0, |_| {
+            panic!("must not replay skipped rows")
+        });
     }
 
     #[test]

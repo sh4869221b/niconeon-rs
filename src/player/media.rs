@@ -151,6 +151,15 @@ impl Video {
         }
     }
 
+    #[cfg(test)]
+    pub fn has_active_audio(&self) -> bool {
+        unsafe {
+            self.engine.HasAudio().as_bool()
+                && !self.engine.GetMuted().as_bool()
+                && self.engine.GetVolume() > 0.0
+        }
+    }
+
     pub fn toggle(&self) -> Result<()> {
         unsafe {
             if self.engine.IsEnded().as_bool() {
