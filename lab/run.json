@@ -1,18 +1,19 @@
 {
   "variants": {
     "gate": "d976672d9554426eb4cc2a95ea61023e6ad92ffa",
-    "dynamic": "40b903a7cda53577d4987a235791265dddb10779"
+    "command": "dc4bdd597da1f563458479745aab4cf064a04980"
   },
-  "repeats": 3,
+  "repeats": 2,
   "scenes": [
     "normal",
     "dense",
-    "burst"
+    "mixed",
+    "unique",
+    "repeat"
   ],
   "rates": [
-    1,
     2
   ],
   "proof": true,
-  "upload": true
+  "fixed_only": true
 }
