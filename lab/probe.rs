@@ -184,6 +184,7 @@ fn verify_live(p: &Player, data: &Pass, rows: &[Comment]) -> Value {
             f.position
         );
         for l in &old.visible {
+            let () = l.layout;
             let reference = [
                 l.index,
                 l.lane as u32,
@@ -211,6 +212,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         geometry: Vec::with_capacity(64000),
         sizes: Vec::with_capacity(600),
     });
+    let mut paced = 0usize;
     let initial_cpu = cpu()?;
     let start = Instant::now();
     if !replay {
@@ -249,6 +251,9 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
             && t.render > 0
             && let Some(pts) = movie.video.pts
         {
+            if p.pacing_active() {
+                paced += 1;
+            }
             if observed_rate == 0.0 && clock.time_ms >= 500 {
                 observed_rate = unsafe { movie.video.engine.GetPlaybackRate() };
                 assert!(
@@ -282,7 +287,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         trace,
         frames,
         meta: json!({
-            "replay":replay, "wall_ns":wall_ns, "cpu_ns":cpu_ns, "rate":observed_rate,
+            "paced":paced,"replay":replay, "wall_ns":wall_ns, "cpu_ns":cpu_ns, "rate":observed_rate,
             "ws":ws, "peak_ws":peak,
         }),
     })

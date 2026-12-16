@@ -89,6 +89,14 @@ def inject(root):
     (root / "src/player/reference.rs").write_text(original.split("#[cfg(test)]")[0], encoding="utf-8")
     with (root / "src/player.rs").open("a", encoding="utf-8") as dest:
         dest.write("\n#[cfg(test)] mod reference;\n")
+    player_text = (root / "src/player.rs").read_text(encoding="utf-8")
+    paced = "false"
+    if "timer_unavailable: bool" in player_text:
+        paced = "self.timer.is_some()"
+    elif "frame_ready: Option<Owned<HANDLE>>" in display_text:
+        paced = "self.display.frame_ready.is_some()"
+    with (root / "src/player.rs").open("a", encoding="utf-8") as dest:
+        dest.write("\n#[cfg(test)] impl Player { fn pacing_active(&self) -> bool { " + paced + " } }\n")
     with display.open("a", encoding="utf-8") as dest:
         dest.write("""
 impl Display {
