@@ -6,17 +6,32 @@
   },
   "repeats": 6,
   "scenes": [
-    "normal_1080"
+    "dense_1080",
+    "burst_1080"
   ],
   "rates": [
-    1,
     2
   ],
   "proof": true,
   "views": {
-    "normal_1080": "1920x1130"
+    "dense_1080": "1920x1130",
+    "burst_1080": "1920x1130"
   },
   "balanced_order": true,
-  "overlay_only": true,
-  "fixed_only": true
+  "posted": [
+    "before",
+    "repeat",
+    "mapped"
+  ],
+  "scoped": [
+    "before",
+    "repeat",
+    "mapped"
+  ],
+  "verify_live": true,
+  "pattern": true,
+  "mapped": [
+    "mapped"
+  ],
+  "cross_clock": true
 }
