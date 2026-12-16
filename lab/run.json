@@ -1,29 +1,31 @@
 {
   "variants": {
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
-    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "create": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "resize": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "late": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "denied": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
+    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
   },
-  "repeats": 1,
+  "repeats": 4,
   "scenes": [
+    "normal",
+    "none",
     "dense"
   ],
   "rates": [
     1
   ],
   "proof": true,
-  "large": true,
-  "edges": true,
+  "posted": [
+    "gate",
+    "joint"
+  ],
+  "balanced_order": true,
   "verify_live": true,
-  "faults": {
-    "gate": "base",
-    "joint": "none",
-    "create": "create",
-    "resize": "resize",
-    "late": "late",
-    "denied": "period"
-  }
+  "scoped": [
+    "joint"
+  ],
+  "switches": {
+    "gate": 2,
+    "joint": 3
+  },
+  "resumes": true,
+  "large": true
 }
