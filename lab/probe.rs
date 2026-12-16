@@ -20,6 +20,8 @@ pub(super) struct Times {
     pub shaped: u64,
 }
 
+thread_local! { pub(super) static SUBMIT_NS: Cell<Option<u64>> = const { Cell::new(None) }; }
+
 thread_local! { static TIMES: Cell<Times> = Cell::new(Times::default()); }
 
 pub(super) fn record(f: impl FnOnce(&mut Times)) {
@@ -338,7 +340,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         trace,
         frames,
         meta: json!({
-            "footprints":footprints,"length_ms":length_ms,"dispatch_ns":REQUEST_DELAY.take().unwrap(),"posted":posted,
+            "set_comments_ns":SUBMIT_NS.take(),"footprints":footprints,"length_ms":length_ms,"dispatch_ns":REQUEST_DELAY.take().unwrap(),"posted":posted,
             "paced":paced,"replay":replay, "wall_ns":wall_ns, "cpu_ns":cpu_ns, "rate":observed_rate,
             "ws":ws, "peak_ws":peak,
         }),
@@ -592,7 +594,9 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         None
     };
     p.display.update_frame(&bitmap)?;
+    let prepare = Instant::now();
     p.display.set_comments(rows);
+    let setup = prepare.elapsed().as_nanos() as u64;
     let mut out = BufWriter::new(fs::File::create(dir.join("geometry.txt")).unwrap());
     let mut trace = Vec::new();
     let mut times: Vec<_> = (0..480 / rate).map(|i| i * rate * 1000 / 60).collect();
@@ -730,8 +734,7 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
     out.flush().unwrap();
     csv(&dir.join("fixed.csv"), &trace);
     let (ws, peak) = memory()?;
-    let extra =
-        json!({"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded});
+    let extra = json!({"prepare_ns":setup,"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded});
     fs::write(dir.join("post.json"), extra.to_string()).unwrap();
     Ok(())
 }

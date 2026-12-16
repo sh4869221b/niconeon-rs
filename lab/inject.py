@@ -46,6 +46,9 @@ def inject(root):
             limits.ptMaxTrackSize = POINT { x: 4096, y: 4096 };
         },
         WM_DROPFILES => {"""),
+          ("                    self.display.set_comments(rows);", """                    let started = std::time::Instant::now();
+                    self.display.set_comments(rows);
+                    smoke::SUBMIT_NS.set(Some(started.elapsed().as_nanos() as u64));"""),
           *timer("upload", "self.display.update_frame(frame)?;", "dirty = true;\n            if first"),
           ("if self.render()? {\n            self.display.present()?;", """let render = std::time::Instant::now();
         if self.render()? {
