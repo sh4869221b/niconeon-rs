@@ -2,7 +2,7 @@
 //! on an ordinary GPU and the Windows software adapter (WARP).
 use super::media::Clock;
 use crate::{comments::Comment, timeline::Timeline};
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use windows::Win32::{
     Foundation::{E_FAIL, HMODULE, HWND, RECT},
     Graphics::{
@@ -75,7 +75,13 @@ struct Control {
 struct CaptionLayouts {
     step: f32,
     style: IDWriteTextFormat,
-    by_text: HashMap<String, (IDWriteTextLayout, f32)>,
+    recent: VecDeque<Caption>,
+}
+
+struct Caption {
+    text: String,
+    layout: IDWriteTextLayout,
+    width: f32,
 }
 
 pub struct Display {
@@ -213,9 +219,10 @@ impl Display {
     pub(super) fn cached_caption(&self, text: &str) -> Option<IDWriteTextLayout> {
         self.layouts
             .as_ref()?
-            .by_text
-            .get(text)
-            .map(|(layout, _)| layout.clone())
+            .recent
+            .iter()
+            .find(|row| row.text == text)
+            .map(|row| row.layout.clone())
     }
 
     fn ink(&self, rgb: u32) -> &ID2D1SolidColorBrush {
@@ -476,14 +483,18 @@ impl Display {
             self.layouts = Some(CaptionLayouts {
                 step,
                 style: self.format(step * 0.68, true)?,
-                by_text: HashMap::new(),
+                recent: VecDeque::new(),
             });
         }
         let cache = self.layouts.as_mut().ok_or(E_FAIL)?;
         let writer = &self.writer;
         self.timeline.advance(now, width, height, |text| unsafe {
-            if let Some(hit) = cache.by_text.get(text) {
-                return Some(hit.clone());
+            if let Some(at) = cache.recent.iter().position(|row| row.text == text)
+                && let Some(row) = cache.recent.remove(at)
+            {
+                let hit = (row.layout.clone(), row.width);
+                cache.recent.push_front(row);
+                return Some(hit);
             }
             let layout = writer
                 .CreateTextLayout(
@@ -495,13 +506,15 @@ impl Display {
                 .ok()?;
             let mut metrics = DWRITE_TEXT_METRICS::default();
             layout.GetMetrics(&mut metrics).ok()?;
-            // Bound both retained memory and insertions on all-unique streams.
-            // Cache misses still use the original DirectWrite measurement.
-            if cache.by_text.len() < 32 {
-                cache
-                    .by_text
-                    .insert(text.to_owned(), (layout.clone(), metrics.width));
+            // Hold only the last 32 distinct texts, even across dense bursts.
+            if cache.recent.len() == 32 {
+                cache.recent.pop_back();
             }
+            cache.recent.push_front(Caption {
+                text: text.to_owned(),
+                layout: layout.clone(),
+                width: metrics.width,
+            });
             Some((layout, metrics.width))
         });
         unsafe {
