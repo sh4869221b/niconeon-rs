@@ -1,41 +1,42 @@
 {
   "variants": {
-    "base": "98905f5931ad86bb43a269d31d1e11eff5850131",
-    "labels": "121079867ac4ead7f18069e6bb1689ab6a946535",
-    "repeat": "121079867ac4ead7f18069e6bb1689ab6a946535",
-    "control": "98905f5931ad86bb43a269d31d1e11eff5850131"
+    "wic": "121079867ac4ead7f18069e6bb1689ab6a946535",
+    "double": "121079867ac4ead7f18069e6bb1689ab6a946535",
+    "single": "121079867ac4ead7f18069e6bb1689ab6a946535",
+    "scratch": "121079867ac4ead7f18069e6bb1689ab6a946535"
   },
-  "repeats": 4,
+  "repeats": 1,
   "scenes": [
-    "normal_1080"
+    "dense_1080"
   ],
   "rates": [
-    1
+    1,
+    2
   ],
   "proof": true,
   "views": {
-    "normal_1080": "1920x1130"
+    "dense_1080": "1920x1130"
+  },
+  "storage": {
+    "wic": 0,
+    "double": 3,
+    "single": 4,
+    "scratch": 5
   },
   "balanced_order": true,
-  "verify_live": true,
-  "switches": {
-    "base": 3,
-    "labels": 3,
-    "repeat": 3,
-    "control": 3
-  },
-  "queue": true,
-  "resumes": true,
   "posted": [
-    "base",
-    "labels",
-    "repeat",
-    "control"
+    "wic",
+    "double",
+    "single",
+    "scratch"
   ],
   "scoped": [
-    "base",
-    "labels",
-    "repeat",
-    "control"
-  ]
+    "wic",
+    "double",
+    "single",
+    "scratch"
+  ],
+  "verify_live": true,
+  "pattern": true,
+  "all_transfers": true
 }
