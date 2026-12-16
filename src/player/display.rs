@@ -65,6 +65,8 @@ pub struct Display {
     context: ID2D1DeviceContext,
     writer: IDWriteFactory,
     brush: ID2D1SolidColorBrush,
+    outline: ID2D1SolidColorBrush,
+    caption: ID2D1SolidColorBrush,
     size: (u32, u32),
     frame: Option<ID2D1Bitmap1>,
     timeline: Timeline<IDWriteTextLayout>,
@@ -98,11 +100,15 @@ impl Display {
             context.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let writer = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let brush = context.CreateSolidColorBrush(&color(PAPER), None)?;
+            let outline = context.CreateSolidColorBrush(&color(0), None)?;
+            let caption = context.CreateSolidColorBrush(&color(0xffffff), None)?;
             Ok(Self {
                 chain,
                 context,
                 writer,
                 brush,
+                outline,
+                caption,
                 size: (0, 0),
                 frame: None,
                 timeline: Timeline::new(Vec::new()),
@@ -370,14 +376,14 @@ impl Display {
                             y: y + dy,
                         },
                         &line.layout,
-                        self.ink(0x000000),
+                        &self.outline,
                         D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                     );
                 }
                 self.context.DrawTextLayout(
                     Vector2 { x, y },
                     &line.layout,
-                    self.ink(0xffffff),
+                    &self.caption,
                     D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                 );
             }
