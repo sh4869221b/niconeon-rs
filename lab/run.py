@@ -104,7 +104,6 @@ def run(temp):
             built[revision] = build(temp,tag,revision)
         progs[tag] = built[revision]
     proofs = {}
-    decoded = {}
     mismatches = []
     for rep in range(1, 1 + config["repeats"]):
         for scene in config["scenes"]:
@@ -122,10 +121,10 @@ def run(temp):
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
                     if config.get("upload", False):
                         env["LAB_UPLOAD"] = "1"
-                    if tag in config.get("direct_video", []):
-                        env["LAB_DIRECT_VIDEO"]="1"
-                    if config.get("video_proof", False) and rep==1:
-                        env["LAB_VIDEO_PROOF"]="1"
+                    if scene in config.get("views",{}):
+                        env["LAB_VIEW"]=config["views"][scene]
+                    if tag in config.get("period",{}):
+                        env["LAB_PERIOD"]=str(config["period"][tag])
                     if config.get("pattern", False):
                         env["LAB_PATTERN"]="1"
                     if config.get("labels", False):
@@ -147,21 +146,6 @@ def run(temp):
                     print("START", label)
                     process(progs[tag], "player::smoke::profile_synthetic", "--exact",
                             "--ignored", "--nocapture", "--test-threads=1", env=env, timeout=120)
-                    if "LAB_FIXED_ONLY" not in env:
-                        meta=json.loads((folder/"meta.json").read_text())
-                        assert meta["direct_video"]==("LAB_DIRECT_VIDEO" in env)
-                    if "LAB_VIDEO_PROOF" in env:
-                        frames = json.loads((folder/"decoded.json").read_text())
-                        poses = json.loads((folder/"poses.json").read_text())
-                        pframes,pposes=decoded.setdefault((scene,rate),(frames,poses))
-                        common = pframes.keys() & frames.keys()
-                        changed=[t for t in common if pframes[t]!=frames[t]]
-                        comparable=pposes.keys() & poses.keys()
-                        moved=[t for t in comparable if pposes[t]!=poses[t]]
-                        print("LIVE_READING",label,len(frames),"common",len(common),"different",len(changed))
-                        print("PAUSED_READING",label,len(poses),"common",len(comparable),"different",moved)
-                        if len(comparable)<10 or moved:
-                            mismatches.append((label,{"paused":moved,"common":len(comparable)}))
                     if "LAB_PATTERN" in env and not "LAB_FIXED_ONLY" in env:
                         source = json.loads((folder/"source.json").read_text())
                         print("UPLOAD",label,source)

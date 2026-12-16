@@ -1,26 +1,19 @@
 {
   "variants": {
-    "wic": "f770c94d0119e9229c434d291148e97563f76827",
-    "again": "f770c94d0119e9229c434d291148e97563f76827",
-    "surface": "f770c94d0119e9229c434d291148e97563f76827"
+    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "controls": "5921dcd608caccbbb82c564e14e5abf1b3e92c49"
   },
-  "repeats": 1,
+  "repeats": 3,
   "scenes": [
-    "dense"
+    "dense",
+    "normal",
+    "burst"
   ],
   "rates": [
-    1,
-    2
+    2,
+    1
   ],
   "proof": true,
-  "verify_live": true,
-  "direct_video": [
-    "surface"
-  ],
-  "video_proof": true,
-  "recorded": [
-    "wic",
-    "again",
-    "surface"
-  ]
+  "labels": true,
+  "verify_live": true
 }
