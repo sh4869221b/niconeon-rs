@@ -684,8 +684,52 @@ fn compare_upload(p: &Player) -> Result<Value> {
             .zip(expected.iter())
             .filter(|(a, b)| a != b)
             .count();
-        Ok(json!({"bytes":got.len(),"diff":differences,"path":p.display.probe_upload_path()}))
+        Ok(
+            json!({"bytes":got.len(),"diff":differences,"copies":0,"path":p.display.probe_upload_path()}),
+        )
     }
+}
+
+// Third, untimed pass. Check every transfer, including the reuse transition.
+// All readbacks happen after the normal first and replay statistics are saved.
+fn verify_each_transfer(p: &mut Player, dir: &Path) -> Result<()> {
+    let restart = Instant::now();
+    unsafe {
+        PostMessageW(
+            Some(p.window),
+            WM_KEYDOWN,
+            WPARAM(VK_SPACE.0 as usize),
+            LPARAM(0),
+        )?;
+    }
+    let mut captured = Vec::new();
+    let mut playing = false;
+    let mut fresh = false;
+    loop {
+        TIMES.set(Times::default());
+        assert!(p.step()?);
+        assert!(restart.elapsed() < Duration::from_secs(35));
+        let clock = p.last_clock.expect("video present");
+        playing |= !clock.ended && clock.time_ms < 2000;
+        if playing && TIMES.get().transfer > 0 {
+            let pts = p.movie.as_ref().unwrap().video.pts.unwrap();
+            let frame = compare_upload(p)?;
+            assert_eq!(frame["diff"], 0);
+            assert_eq!(frame["bytes"], 8294400);
+            captured.push(json!({"pts":pts,"pos":clock.time_ms,"observed":frame}));
+            fresh |= pts >= 0 && pts < 10_000_000;
+        }
+        if playing && clock.ended {
+            break;
+        }
+    }
+    assert!(
+        fresh && captured.len() >= 45,
+        "only {} frames in the audit pass",
+        captured.len()
+    );
+    fs::write(dir.join("transfers.json"), json!(captured).to_string()).unwrap();
+    Ok(())
 }
 
 fn background(tint: [u8; 4]) -> Vec<u8> {
@@ -1058,6 +1102,9 @@ fn profile_synthetic() -> Result<()> {
             )
             .unwrap();
         }
+    }
+    if std::env::var_os("LAB_ALL_TRANSFERS").is_some() {
+        verify_each_transfer(&mut p, &dir)?;
     }
     if let Ok(n) = std::env::var("LAB_SWITCHES") {
         switches(&mut p, &rows, &dir, &status, n.parse().unwrap())?;
