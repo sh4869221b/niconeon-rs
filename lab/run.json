@@ -1,31 +1,35 @@
 {
   "variants": {
-    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "original": "d3c6ac8d4af512c48c40b5e0a2859aa8bad1d79b",
     "scheduled": "4e095fd6d91032b294ecffe4912aaf8ba40eac97",
     "replay": "2e9635e2eb77352621652d9e79af671b32c9a05e"
   },
   "repeats": 3,
   "scenes": [
-    "burst",
-    "normal",
-    "dense"
+    "normal_540",
+    "dense_540",
+    "burst_540",
+    "dense_1080",
+    "normal_1080",
+    "burst_1080"
   ],
   "rates": [
     1,
     2
   ],
   "proof": true,
-  "verify_live": true,
-  "scoped": [
-    "scheduled",
-    "replay"
-  ],
+  "views": {
+    "normal_540": "960x590",
+    "dense_540": "960x590",
+    "burst_540": "960x590",
+    "dense_1080": "1920x1130",
+    "normal_1080": "1920x1130",
+    "burst_1080": "1920x1130"
+  },
+  "fixed_only": true,
+  "overlay_only": true,
   "recorded": [
     "replay"
   ],
-  "balanced_order": true,
-  "cycle": [
-    "normal"
-  ],
-  "large": true
+  "balanced_order": true
 }

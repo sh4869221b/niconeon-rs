@@ -519,6 +519,7 @@ fn background(tint: [u8; 4]) -> Vec<u8> {
 // Same synthetic background, status and media timestamps across builds, independent
 // of the scheduler and decoder. Never read back the swapchain in timed playback.
 fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()> {
+    let overlay_only = std::env::var_os("LAB_OVERLAY_ONLY").is_some();
     let pixels = background([83u8, 66, 39, 255]);
     let bitmap = unsafe {
         let wic: IWICImagingFactory =
@@ -614,6 +615,11 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
             ended: i >= labels && ms == 3601000,
         };
         TIMES.set(Times::default());
+        let area = if overlay_only {
+            Some(p.display.lab_prepare_overlay(p.window)?)
+        } else {
+            None
+        };
         let started = Instant::now();
         if let Some(image) = &alternate {
             p.display
@@ -631,7 +637,10 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         } else {
             &p.status
         };
-        p.display.draw(p.window, Some(clock), display_status)?;
+        match area {
+            Some(bounds) => p.display.lab_overlay_only(ms, bounds)?,
+            None => p.display.draw(p.window, Some(clock), display_status)?,
+        }
         let mut t = TIMES.get();
         t.render = started.elapsed().as_nanos() as u64;
         recorded += p.display.probe_commands();
