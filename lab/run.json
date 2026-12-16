@@ -1,11 +1,10 @@
 {
   "variants": {
-    "one": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "two": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "four": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "eight": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
+    "current": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "bound24": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
+    "bound27": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
   },
-  "repeats": 4,
+  "repeats": 3,
   "scenes": [
     "normal_540",
     "dense_1080",
@@ -23,21 +22,18 @@
   "verify_live": true,
   "balanced_order": true,
   "posted": [
-    "one",
-    "two",
-    "four",
-    "eight"
+    "current",
+    "bound24",
+    "bound27"
   ],
   "scoped": [
-    "one",
-    "two",
-    "four",
-    "eight"
+    "current",
+    "bound24",
+    "bound27"
   ],
-  "resolution": {
-    "one": 1,
-    "two": 2,
-    "four": 4,
-    "eight": 8
+  "late_ticks": {
+    "current": 0,
+    "bound24": 24,
+    "bound27": 27
   }
 }

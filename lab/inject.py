@@ -59,6 +59,12 @@ def inject(root):
                 t.render = elapsed;
                 t.present = present.elapsed().as_nanos() as u64;
             });"""))
+    patch("src/player.rs",
+        ("        let mut msg = MSG::default();", """        if !smoke::late_tick(self.window, self.caption_timer.as_ref().is_some_and(|v|v.0)) {
+        let mut msg = MSG::default();"""),
+        ("        let render = std::time::Instant::now();","""        }
+        smoke::mark_start();
+        let render = std::time::Instant::now();"""))
     control = "control" if "fn control(" in (root / "src/player/display.rs").read_text(encoding="utf-8") else "label"
     patch("src/player/display.rs",
           ("    frame: Option<ID2D1Bitmap1>,", "    pub(super) frame: Option<ID2D1Bitmap1>,"),
@@ -112,18 +118,6 @@ def inject(root):
         dest.write("\n#[cfg(test)] mod reference;\n")
     player_text = (root / "src/player.rs").read_text(encoding="utf-8")
     paced = "false"
-    if "const PERIOD_MS: u32 = 1;" in player_text and "struct CaptionTimer(bool);" in player_text:
-        patch("src/player.rs",
-              ("const PERIOD_MS: u32 = 1;", """fn lab_resolution_ms() -> u32 {
-        static RESOLUTION: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-        *RESOLUTION.get_or_init(||{
-            let value=std::env::var("LAB_RESOLUTION_MS").unwrap_or_else(|_|"1".into()).parse::<u32>().unwrap();
-            assert!((1..=8).contains(&value));
-            value
-        })
-    }"""),
-              ("timeBeginPeriod(Self::PERIOD_MS)", "timeBeginPeriod(Self::lab_resolution_ms())"),
-              ("timeEndPeriod(Self::PERIOD_MS)", "timeEndPeriod(Self::lab_resolution_ms())"))
     if "caption_timer: Option<CaptionTimer>" in player_text:
         field = "active" if "struct CaptionTimer {" in player_text else "0"
         if "source: Option<Owned<HANDLE>>" in player_text:

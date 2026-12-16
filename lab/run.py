@@ -146,9 +146,8 @@ def run(temp):
                         env["LAB_TRANSFER_CLOCK"]=str(schedules)
                         if tag==tags[0]:
                             env["LAB_SAVE_CLOCK"]="1"
-                    if tag in config.get("resolution",{}):
-                        assert tag in config["scoped"]
-                        env["LAB_RESOLUTION_MS"]=str(config["resolution"][tag])
+                    if "late_ticks" in config:
+                        env["LAB_LATE_MS"]=str(config["late_ticks"][tag])
                     if tag in config.get("posted",[]):
                         env["LAB_POSTED"]="1"
                     if tag in config.get("switches",{}):
