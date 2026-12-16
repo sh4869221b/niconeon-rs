@@ -60,6 +60,15 @@ fn create_device(driver: D3D_DRIVER_TYPE) -> Result<ID3D11Device> {
     Ok(device.ok_or(E_FAIL)?)
 }
 
+// One layout for each of the three labels in the playback bar.
+struct Control {
+    text: String,
+    bounds: (f32, f32),
+    size: f32,
+    color: u32,
+    layout: IDWriteTextLayout,
+}
+
 pub struct Display {
     pub(crate) chain: IDXGISwapChain1,
     context: ID2D1DeviceContext,
@@ -68,6 +77,7 @@ pub struct Display {
     size: (u32, u32),
     spare_buffer: bool,
     frame: Option<ID2D1Bitmap1>,
+    controls: [Option<Control>; 3],
     timeline: Timeline<IDWriteTextLayout>,
 }
 
@@ -116,6 +126,7 @@ impl Display {
                 size: (0, 0),
                 spare_buffer: desc.BufferCount > 2,
                 frame: None,
+                controls: [None, None, None],
                 timeline: Timeline::new(Vec::new()),
             })
         }
@@ -168,6 +179,7 @@ impl Display {
 
     pub fn clear_movie(&mut self) {
         self.frame = None;
+        self.controls = [None, None, None];
         self.set_comments(Vec::new());
     }
 
@@ -230,6 +242,20 @@ impl Display {
         }
     }
 
+    fn label_style(
+        &self,
+        size: f32,
+        rgb: u32,
+        align: DWRITE_TEXT_ALIGNMENT,
+    ) -> Result<IDWriteTextFormat> {
+        let style = self.format(size, rgb == PAPER || rgb == MINT)?;
+        unsafe {
+            style.SetTextAlignment(align)?;
+            style.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+        }
+        Ok(style)
+    }
+
     fn label(
         &self,
         text: &str,
@@ -238,10 +264,8 @@ impl Display {
         rgb: u32,
         align: DWRITE_TEXT_ALIGNMENT,
     ) -> Result<()> {
-        let style = self.format(size, rgb == PAPER || rgb == MINT)?;
+        let style = self.label_style(size, rgb, align)?;
         unsafe {
-            style.SetTextAlignment(align)?;
-            style.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
             self.context.DrawText(
                 &text.encode_utf16().collect::<Vec<_>>(),
                 &style,
@@ -252,6 +276,66 @@ impl Display {
             );
         }
         Ok(())
+    }
+
+    fn control(
+        &mut self,
+        text: &str,
+        area: D2D_RECT_F,
+        size: f32,
+        rgb: u32,
+        align: DWRITE_TEXT_ALIGNMENT,
+    ) -> Result<()> {
+        let slot = match align {
+            DWRITE_TEXT_ALIGNMENT_CENTER => 0,
+            DWRITE_TEXT_ALIGNMENT_LEADING => 1,
+            DWRITE_TEXT_ALIGNMENT_TRAILING => 2,
+            _ => return self.label(text, area, size, rgb, align),
+        };
+        let bounds = (area.right - area.left, area.bottom - area.top);
+        let hit = self.controls[slot].as_ref().filter(|item| {
+            item.text == text && item.size == size && item.bounds == bounds && item.color == rgb
+        });
+        unsafe {
+            self.brush.SetColor(&color(rgb));
+            let item = if let Some(cached) = hit {
+                cached
+            } else {
+                let style = self.label_style(size, rgb, align)?;
+                let Ok(layout) = self.writer.CreateTextLayout(
+                    &text.encode_utf16().collect::<Vec<_>>(),
+                    &style,
+                    bounds.0,
+                    bounds.1,
+                ) else {
+                    return self.label(text, area, size, rgb, align);
+                };
+                self.controls[slot].insert(Control {
+                    text: text.to_owned(),
+                    bounds,
+                    size,
+                    color: rgb,
+                    layout,
+                })
+            };
+            self.context.DrawTextLayout(
+                Vector2 {
+                    x: area.left,
+                    y: area.top,
+                },
+                &item.layout,
+                &self.brush,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn control_layouts(&self) -> [IDWriteTextLayout; 3] {
+        self.controls
+            .each_ref()
+            .map(|label| label.as_ref().unwrap().layout.clone())
     }
 
     fn welcome(&self, w: f32, h: f32, s: f32, notice: &str) -> Result<()> {
@@ -336,14 +420,14 @@ impl Display {
         } else {
             "Ⅱ"
         };
-        self.label(
+        self.control(
             symbol,
             rect(10.0 * s, bottom, 50.0 * s, h),
             18.0 * s,
             MINT,
             DWRITE_TEXT_ALIGNMENT_CENTER,
         )?;
-        self.label(
+        self.control(
             &format!(
                 "{}  /  {}",
                 timestamp(clock.time_ms),
@@ -354,7 +438,7 @@ impl Display {
             PAPER,
             DWRITE_TEXT_ALIGNMENT_LEADING,
         )?;
-        self.label(
+        self.control(
             status,
             rect(222.0 * s, bottom, w - 20.0 * s, h),
             14.0 * s,
