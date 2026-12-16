@@ -1,37 +1,27 @@
 {
   "variants": {
-    "triple": "2c55e45f282f2e054f33b16aa62e3c133ef0ab5b",
-    "wide": "b718bf71cf440f8978d130c49f8a5209f4e549b4"
+    "deadline": "8abf9a4648df972a4943cd13bff472e38a3de86e",
+    "oneshot": "3d45300531e558dfa76ea4e2b0c0c5f9b05ebde3"
   },
   "repeats": 4,
   "scenes": [
-    "regular128_1080",
-    "varied128_1080",
-    "mixed128_1080",
-    "normal_1080",
-    "dense_1080",
-    "burst_1080",
-    "dense_540",
-    "unique_720"
+    "dense",
+    "normal",
+    "burst"
   ],
   "rates": [
+    2,
     1
   ],
   "proof": true,
-  "views": {
-    "regular128_1080": "1920x1130",
-    "varied128_1080": "1920x1130",
-    "mixed128_1080": "1920x1130",
-    "normal_1080": "1920x1130",
-    "dense_1080": "1920x1130",
-    "burst_1080": "1920x1130",
-    "dense_540": "960x590",
-    "unique_720": "1280x770"
-  },
-  "fixed_only": true,
-  "overlay_only": true,
-  "recorded": [
-    "wide"
+  "large": true,
+  "verify_live": true,
+  "balanced_order": true,
+  "cycle": [
+    "normal"
   ],
-  "balanced_order": true
+  "scoped": [
+    "deadline",
+    "oneshot"
+  ]
 }
