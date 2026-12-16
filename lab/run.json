@@ -1,21 +1,18 @@
 {
   "variants": {
-    "current": "ebe38b9d6a6be8b1dd9fde52af04a3a2a5297a66",
-    "gate": "d976672d9554426eb4cc2a95ea61023e6ad92ffa"
+    "gate": "d976672d9554426eb4cc2a95ea61023e6ad92ffa",
+    "brush": "366e9162b2de4ec29761e801080fc0a45e852fd1"
   },
-  "repeats": 1,
+  "repeats": 4,
   "scenes": [
     "normal",
     "dense",
-    "burst",
-    "unique",
     "repeat",
-    "mixed",
-    "simultaneous"
+    "unique",
+    "burst"
   ],
   "rates": [
-    2,
-    1
+    2
   ],
   "proof": true,
   "fixed_only": true
