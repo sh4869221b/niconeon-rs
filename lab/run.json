@@ -1,30 +1,41 @@
 {
   "variants": {
-    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea",
-    "sample": "f55d87699cadfee989bc592db6a416a94691fdbd"
+    "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
+    "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
   },
   "repeats": 3,
   "scenes": [
-    "normal",
-    "dense",
-    "mixed",
-    "repeat",
-    "unique",
-    "burst"
+    "normal_540",
+    "normal_720",
+    "normal_900",
+    "normal_1080",
+    "dense_540",
+    "dense_1080",
+    "none_540",
+    "none_1080"
   ],
   "rates": [
     1
   ],
   "proof": true,
+  "views": {
+    "normal_540": "960x590",
+    "normal_720": "1280x770",
+    "normal_900": "1600x950",
+    "normal_1080": "1920x1130",
+    "dense_540": "960x590",
+    "dense_1080": "1920x1130",
+    "none_540": "960x590",
+    "none_1080": "1920x1130"
+  },
   "posted": [
-    "joint",
-    "sample"
+    "gate",
+    "joint"
   ],
   "scoped": [
-    "joint",
-    "sample"
+    "joint"
   ],
-  "balanced_order": true,
   "verify_live": true,
-  "large": true
+  "balanced_order": true,
+  "clip": "clock1080"
 }

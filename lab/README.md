@@ -33,3 +33,5 @@ ffmpeg -nostdin -hide_banner -loglevel error -n -f lavfi -i "color=color=0x27426
 ```
 
 `meta.json` reports `first.set_comments_ns`, the UI-thread time to install the decoded rows, included in render. `replay.set_comments_ns` is null when reusing the movie. `post.json` reports `prepare_ns` for installation before the fixed overlay clock. Neither includes building the synthetic rows or network I/O.
+
+`process_cycles` and `ui_cycles` in `meta.json` report separate whole-process and UI-thread cycle counts from [QueryProcessCycleTime](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-queryprocesscycletime) and [QueryThreadCycleTime](https://learn.microsoft.com/en-us/windows/win32/api/realtimeapiset/nf-realtimeapiset-querythreadcycletime) over each pass. Compare paired readings on the same host only. No conversion to elapsed time. Process CPU seconds still come from GetProcessTimes.

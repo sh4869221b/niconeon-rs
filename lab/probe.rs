@@ -102,6 +102,17 @@ fn synthetic(name: &str) -> Vec<Comment> {
     rows
 }
 
+fn cycle_counts() -> Result<(u64, u64)> {
+    use windows::Win32::System::WindowsProgramming::{QueryProcessCycleTime, QueryThreadCycleTime};
+    let mut all = 0;
+    let mut ui = 0;
+    unsafe {
+        QueryProcessCycleTime(GetCurrentProcess(), &mut all)?;
+        QueryThreadCycleTime(GetCurrentThread(), &mut ui)?;
+    }
+    Ok((all, ui))
+}
+
 fn cpu() -> Result<u64> {
     let mut times = [FILETIME::default(); 4];
     unsafe {
@@ -239,6 +250,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     let posted = std::env::var_os("LAB_POSTED").is_some();
     REQUEST_DELAY.set(None);
     let initial_cpu = cpu()?;
+    let initial_cycles = cycle_counts()?;
     let start = Instant::now();
     REQUEST_START.set(Some(start));
     if !replay {
@@ -332,6 +344,10 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
     }
     let wall_ns = start.elapsed().as_nanos() as u64;
     let cpu_ns = cpu()? - initial_cpu;
+    let cycles = cycle_counts()?;
+    let process_cycles = cycles.0.checked_sub(initial_cycles.0).unwrap();
+    let ui_cycles = cycles.1.checked_sub(initial_cycles.1).unwrap();
+    assert!(process_cycles > 0 && ui_cycles > 0);
     let (ws, peak) = memory()?;
     assert_eq!(p.status, status);
     assert!(frames.len() > 20 && frames.last().unwrap().position > length_ms - 500);
@@ -340,7 +356,7 @@ fn live(p: &mut Player, path: &Path, rate: u64, replay: bool, status: &str) -> R
         trace,
         frames,
         meta: json!({
-            "set_comments_ns":SUBMIT_NS.take(),"footprints":footprints,"length_ms":length_ms,"dispatch_ns":REQUEST_DELAY.take().unwrap(),"posted":posted,
+            "process_cycles":process_cycles,"ui_cycles":ui_cycles,"set_comments_ns":SUBMIT_NS.take(),"footprints":footprints,"length_ms":length_ms,"dispatch_ns":REQUEST_DELAY.take().unwrap(),"posted":posted,
             "paced":paced,"replay":replay, "wall_ns":wall_ns, "cpu_ns":cpu_ns, "rate":observed_rate,
             "ws":ws, "peak_ws":peak,
         }),
