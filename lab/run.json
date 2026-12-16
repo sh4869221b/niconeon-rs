@@ -5,16 +5,19 @@
   },
   "repeats": 4,
   "scenes": [
-    "normal",
-    "dense",
-    "burst",
-    "none"
+    "normal_540",
+    "normal_1080",
+    "dense_540"
   ],
   "rates": [
-    1,
-    2
+    1
   ],
   "proof": true,
+  "views": {
+    "normal_540": "960x590",
+    "normal_1080": "1920x1130",
+    "dense_540": "960x590"
+  },
   "balanced_order": true,
   "posted": [
     "before",
@@ -24,7 +27,11 @@
     "before",
     "after"
   ],
-  "verify_live": true,
-  "cross_clock": true,
-  "large": true
+  "switches": {
+    "before": 3,
+    "after": 3
+  },
+  "resumes": true,
+  "queue": true,
+  "verify_live": true
 }
