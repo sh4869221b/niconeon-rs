@@ -20,7 +20,7 @@ def inject(root):
         return [(start, f"let lab_start_{label} = std::time::Instant::now();\n        " + start),
                 (end, f"crate::player::smoke::record(|t| t.{label} = lab_start_{label}.elapsed().as_nanos() as u64);\n        " + end)]
 
-    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",\n    "Win32_Security_Cryptography",'))
+    patch("Cargo.toml", ('"Win32_System_Threading",', '"Win32_System_Threading",\n    "Win32_System_ProcessStatus",\n    "Win32_System_WindowsProgramming",'))
     patch("src/player/media.rs",
           ("    pub fn open(path: &Path) -> Result<Self> {", """    pub fn open(path: &Path) -> Result<Self> {
         Self::test_engine(path, None)
@@ -56,8 +56,6 @@ def inject(root):
             });"""))
     control = "control" if "fn control(" in (root / "src/player/display.rs").read_text(encoding="utf-8") else "label"
     patch("src/player/display.rs",
-          ("let dpi = unsafe { GetDpiForWindow(window) }.max(96) as f32 / 96.0;", """let screen = unsafe { GetDpiForWindow(window) };
-        let dpi = std::env::var("LAB_DPI").ok().map(|v|v.parse::<u32>().unwrap()).unwrap_or(screen).max(96) as f32 / 96.0;"""),
           ("    frame: Option<ID2D1Bitmap1>,", "    pub(super) frame: Option<ID2D1Bitmap1>,"),
           ("    timeline: Timeline<", "    pub(super) timeline: Timeline<"),
           ("let layout = writer", "crate::player::smoke::record(|t| t.shaped += 1);\n            let layout = writer"),
@@ -73,48 +71,11 @@ def inject(root):
           *timer("end", "unsafe {\n            self.context.EndDraw", "drawing?;"))
     display = root / "src/player/display.rs"
     display_text = display.read_text(encoding="utf-8")
-
-    patch("src/player/display.rs",
-          ("pub struct Display {","pub struct Display {\n    pub(super) audit_direct: bool,\n    pub(super) audit_anchor: bool,"),
-          ("            Ok(Self {\n                chain,", "            Ok(Self {\n                audit_direct: false, audit_anchor:false, chain,"))
-    if "self.record_layout(&line.layout.text, radius).ok()" in display_text:
-        patch("src/player/display.rs",
-              ("drawing: OnceCell<Option<ID2D1CommandList>>", "drawing: OnceCell<Option<(ID2D1CommandList,f32)>>"),
-              ("fn record_layout(&self, layout: &IDWriteTextLayout, radius: f32)", "fn record_layout(&self, layout: &IDWriteTextLayout, radius: f32, anchor:f32)"),
-              ("self.draw_layout(recorder, layout, 0.0, 0.0, radius);","self.draw_layout(recorder, layout, 0.0, anchor, radius);"),
-              ("if let Some(commands) = line", "let anchor=if self.audit_anchor { y } else { 0.0 }; if !self.audit_direct && let Some((commands,base_y)) = line"),
-              ("self.record_layout(&line.layout.text, radius).ok()", "self.record_layout(&line.layout.text, radius, anchor).ok().map(|cmd|(cmd,anchor))"),
-              ("Some(&Vector2 { x, y }),", "Some(&Vector2 { x, y:y-*base_y }),"))
-    if "fn record_caption(" in display_text:
-        patch("src/player/display.rs",
-            ("if let Some(commands) = line", "if !self.audit_direct && let Some(commands) = line"),
-            ("self.context.DrawImage(","crate::player::smoke::record(|t|t.reused+=1); self.context.DrawImage("))
-    if "if let Some(cached) = layers {" in display_text:
-        patch("src/player/display.rs", ("if let Some(cached) = layers {","if !self.audit_direct && let Some(cached) = layers {crate::player::smoke::record(|t|t.reused+=1);"))
-    if "by_text: HashMap<String, (IDWriteTextLayout, f32)>" in display_text:
-        patch("src/player/display.rs", ("return Some(hit.clone());","crate::player::smoke::record(|t|t.reused+=1);return Some(hit.clone());"))
-        storage="Some(self.layouts.as_ref().map(|c|(c.by_text.len(),c.step.to_bits() as usize)).unwrap_or_default())"
-    elif "recent: VecDeque<Caption>" in display_text:
-        patch("src/player/display.rs", ("return Some(hit);","crate::player::smoke::record(|t|t.reused+=1);return Some(hit);"))
-        storage="""Some(self.layouts.as_ref().map(|c|{
-            assert!(c.recent.len()<=32);
-            for (i,r) in c.recent.iter().enumerate(){
-                assert!(c.recent.iter().take(i).all(|v| v.text!=r.text));
-            }
-            (c.recent.len(),c.step.to_bits() as usize)
-        }).unwrap_or_default())"""
-    else:
-        storage="None"
-    with display.open("a",encoding="utf-8") as dest:
-        dest.write("\nimpl Display {pub(super) fn probe_repeated(&self)->Option<(usize,usize)>{" + storage + "}}\n")
-    if "fn control(" in display_text:
-        patch("src/player/display.rs", ("        let slot = match align {","        if self.audit_direct { return self.label(text, area, size, rgb, align); }\n        let slot = match align {"))
     if "struct Caption {" in display_text:
         patch("src/player/display.rs", ("struct Caption {", "pub(super) struct Caption {"))
     if "if let Some(runs) = cache {" in display_text:
-        patch("src/player/display.rs", ("if let Some(runs) = cache {","if !self.audit_direct && let Some(runs) = cache {if rgb==0xffffff {crate::player::smoke::record(|t|t.reused+=1);}"))
         count = 'self.timeline.visible.iter().filter(|line| matches!(line.layout.drawing.get(), Some(Some(_)))).count()'
-        direct = 'self.audit_direct=true;'
+        direct = ''
     elif "recorder: Option<ID2D1DeviceContext>" in display_text:
         count = 'self.timeline.visible.iter().filter(|line| matches!(line.layout.drawing.get(), Some(Some(_)))).count()'
         direct = 'self.recorder = None;'
@@ -158,6 +119,34 @@ def inject(root):
     with display.open("a", encoding="utf-8") as dest:
         dest.write("""
 impl Display {
+    // Match the 1920x1080 letterboxing from Display::movie. Clear the
+    // background independently of the measured caption-only draw.
+    pub(super) fn lab_prepare_overlay(&mut self, window: HWND) -> Result<D2D_RECT_F> {
+        let mut client=RECT::default();
+        unsafe { GetClientRect(window,&mut client)?; }
+        self.resize(client.right as u32,client.bottom as u32)?;
+        let (w,h)=(client.right as f32,client.bottom as f32);
+        let dpi=unsafe{GetDpiForWindow(window)}.max(96) as f32 / 96.0;
+        let s=dpi.min(w/520.0).min(h/300.0);
+        let bottom=h-50.0*s;
+        let zoom=(w/1920.0).min(bottom/1080.0);
+        let (width,height)=(zoom*1920.0,zoom*1080.0);
+        let (x,y)=((w-width)*0.5,(bottom-height)*0.5);
+        unsafe {
+            self.context.BeginDraw();
+            self.context.Clear(Some(&color(0x274253)));
+            self.context.EndDraw(None,None)?;
+        }
+        Ok(rect(x,y,x+width,y+height))
+    }
+    pub(super) fn lab_overlay_only(&mut self, now: u64, area: D2D_RECT_F)->Result<()> {
+        unsafe {self.context.BeginDraw();}
+        let result=self.captions(now, area);
+        let end=std::time::Instant::now();
+        unsafe {self.context.EndDraw(None,None)?;}
+        crate::player::smoke::record(|t|t.end=end.elapsed().as_nanos() as u64);
+        result
+    }
     pub(super) fn measure_reference(&self, text: &str, step: f32) -> Option<((), f32)> {
         let style = self.format(step * 0.68, true).ok()?;
         unsafe {

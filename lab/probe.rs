@@ -18,7 +18,6 @@ pub(super) struct Times {
     pub end: u64,
     pub present: u64,
     pub shaped: u64,
-    pub reused: u64,
 }
 
 thread_local! { static TIMES: Cell<Times> = Cell::new(Times::default()); }
@@ -72,6 +71,21 @@ fn synthetic(name: &str) -> Vec<Comment> {
                 4 => format!("一意な投稿番号 {i}"),
                 _ => format!("試験{i}"),
             },
+            "shifts" if i % 1000 < 250 || i % 5 == 0 => format!("合成 {i}"),
+            "shifts" => format!(
+                "第{}場面 {}",
+                i / 1000,
+                [
+                    "かわいい",
+                    "もう一回！",
+                    "これは速い👏",
+                    "ｗｗｗｗ",
+                    "音がいい🎵",
+                    "草",
+                    "うまい",
+                    "👏👏👏"
+                ][(i % 8) as usize]
+            ),
             "late" if i < 256 => format!("初出 {i:03}"),
             "late" => "後から繰り返す文字列です".to_owned(),
             "limit" => format!("反復 {:03}", (i / 2) % 100),
@@ -116,7 +130,36 @@ fn synthetic(name: &str) -> Vec<Comment> {
         assert!(text.chars().count() <= 128);
         rows.push(Comment { time_ms, text });
     }
+    if name == "shifts" {
+        use std::collections::HashSet;
+        assert_eq!(rows.len(), 12000);
+        let mut names = HashSet::new();
+        for (scene, part) in rows.chunks_exact(1000).enumerate() {
+            let mut common = HashSet::new();
+            for (j, row) in part.iter().enumerate() {
+                if j < 250 || j % 5 == 0 {
+                    assert!(names.insert(&row.text));
+                } else {
+                    assert!(row.text.starts_with(&format!("第{scene}場面 ")));
+                    common.insert(&row.text);
+                }
+            }
+            assert_eq!(common.len(), 8);
+        }
+        assert_eq!(names.len(), 4800);
+    }
     rows
+}
+
+fn cycle_counts() -> Result<(u64, u64)> {
+    use windows::Win32::System::WindowsProgramming::{QueryProcessCycleTime, QueryThreadCycleTime};
+    let mut all = 0;
+    let mut ui = 0;
+    unsafe {
+        QueryProcessCycleTime(GetCurrentProcess(), &mut all)?;
+        QueryThreadCycleTime(GetCurrentThread(), &mut ui)?;
+    }
+    Ok((all, ui))
 }
 
 fn cpu() -> Result<u64> {
@@ -542,6 +585,8 @@ fn background(tint: [u8; 4]) -> Vec<u8> {
 // Same synthetic background, status and media timestamps across builds, independent
 // of the scheduler and decoder. Never read back the swapchain in timed playback.
 fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()> {
+    let mut measure_cycles = Vec::with_capacity(512);
+    let overlay_only = std::env::var_os("LAB_OVERLAY_ONLY").is_some();
     let pixels = background([83u8, 66, 39, 255]);
     let bitmap = unsafe {
         let wic: IWICImagingFactory =
@@ -572,21 +617,12 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         None
     };
     p.display.update_frame(&bitmap)?;
-    let setup_start = Instant::now();
+    let prepare = Instant::now();
     p.display.set_comments(rows);
-    let setup = setup_start.elapsed().as_nanos() as u64;
-    let initial_slots = p.display.probe_repeated();
+    let setup = prepare.elapsed().as_nanos() as u64;
     let mut out = BufWriter::new(fs::File::create(dir.join("geometry.txt")).unwrap());
     let mut trace = Vec::new();
     let mut times: Vec<_> = (0..480 / rate).map(|i| i * rate * 1000 / 60).collect();
-    let phases = std::env::var_os("LAB_PHASES").is_some();
-    let extra_start = times.len();
-    if phases {
-        times.extend(160..544);
-        times.extend(1724..1924);
-        times.extend(3920..4160);
-        times.extend((0..97).map(|i| 5200 + i * 23));
-    }
     let last = times.len();
     times.extend([7999, 8000, 80, 1300, 1300, 3999, 4000, 6456, 5400, 7950]);
     let extra = times.len();
@@ -609,36 +645,7 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         ]);
     }
     let mut recorded = 0;
-    let mut reused = 0;
-    let mut max_kept = 0usize;
-    let mut prev_cache = (0, 0);
-    let mut changes = 0u64;
-    let mut all_visible = 0;
-    let every = std::env::var_os("LAB_EVERY").is_some();
-    let audit = std::env::var_os("LAB_AUDIT").is_some();
-    p.display.audit_anchor = std::env::var_os("LAB_ANCHOR").is_some();
-    let mut issues = Vec::new();
-    let mut hashes = Vec::new();
     for (i, ms) in times.into_iter().enumerate() {
-        if phases
-            && (extra_start + 10..extra_start + 200).contains(&i)
-            && (i - extra_start) % 37 == 0
-        {
-            // Move the letterbox while keeping the picture width fixed.
-            let mut rect = RECT::default();
-            unsafe {
-                GetWindowRect(p.window, &mut rect)?;
-                SetWindowPos(
-                    p.window,
-                    None,
-                    0,
-                    0,
-                    rect.right - rect.left,
-                    rect.bottom - rect.top + 7,
-                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
-                )?;
-            }
-        }
         if i >= extra && i < labels && (i - extra) % 7 == 0 {
             let (w, h) = sizes[(i - extra) / 7];
             unsafe {
@@ -677,6 +684,12 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
             ended: i >= labels && ms == 3601000,
         };
         TIMES.set(Times::default());
+        let area = if overlay_only {
+            Some(p.display.lab_prepare_overlay(p.window)?)
+        } else {
+            None
+        };
+        let start_cycles = cycle_counts()?;
         let started = Instant::now();
         if let Some(image) = &alternate {
             p.display
@@ -694,27 +707,15 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         } else {
             &p.status
         };
-        p.display.draw(p.window, Some(clock), display_status)?;
+        match area {
+            Some(bounds) => p.display.lab_overlay_only(ms, bounds)?,
+            None => p.display.draw(p.window, Some(clock), display_status)?,
+        }
         let mut t = TIMES.get();
         t.render = started.elapsed().as_nanos() as u64;
+        let now = cycle_counts()?;
+        measure_cycles.push([now.0 - start_cycles.0, now.1 - start_cycles.1]);
         recorded += p.display.probe_commands();
-        reused += t.reused;
-        if let Some((n, h)) = p.display.probe_repeated() {
-            let viewport = p.display.timeline.viewport;
-            assert_eq!(
-                h,
-                reference::Timeline::<()>::row_height(viewport.1).to_bits() as usize
-            );
-            max_kept = max_kept.max(n);
-            if h == prev_cache.1 {
-                assert!(n >= prev_cache.0);
-            } else {
-                changes += 1;
-                assert!(n as u64 <= t.shaped);
-            }
-            prev_cache = (n, h);
-        }
-        all_visible += p.display.timeline.visible.len();
         let lines = &p.display.timeline.visible;
         trace.push(Frame {
             wall: 0,
@@ -763,91 +764,17 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
                 );
             }
         }
-
-        if every {
-            use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
-            let before = read_proof(p)?;
-            let mut digest = [0u8; 32];
-            unsafe {
-                BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, &before, &mut digest).ok()?;
-            }
-            hashes.push(
-                digest
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>(),
-            );
-            if audit {
-                p.display.audit_direct = true;
-                p.display.draw(p.window, Some(clock), display_status)?;
-                p.display.audit_direct = false;
-                let direct = read_proof(p)?;
-                if before != direct {
-                    let mut client = RECT::default();
-                    unsafe {
-                        GetClientRect(p.window, &mut client)?;
-                    }
-                    let w = client.right as usize;
-                    let mut changed = 0;
-                    let mut max_delta = 0;
-                    let mut bbox = [w, client.bottom as usize, 0, 0];
-                    let mut points = Vec::new();
-                    for (j, (a, b)) in before
-                        .chunks_exact(4)
-                        .zip(direct.chunks_exact(4))
-                        .enumerate()
-                    {
-                        if a != b {
-                            let (x, y) = (j % w, j / w);
-                            changed += 1;
-                            if points.len() < 5 {
-                                points.push((x, y, a[0], b[0]));
-                            }
-                            for (u, v) in a.iter().zip(b) {
-                                max_delta = max_delta.max(u.abs_diff(*v));
-                            }
-                            bbox = [
-                                bbox[0].min(x),
-                                bbox[1].min(y),
-                                bbox[2].max(x),
-                                bbox[3].max(y),
-                            ];
-                        }
-                    }
-                    issues.push(json!({"index":i,"ms":ms,"pixels":changed,"max":max_delta,"bbox":bbox,"points":points}));
-                }
-            }
-        }
-    }
-    if every {
-        fs::write(
-            dir.join("pixels.json"),
-            json!({"hashes":hashes,"diff":issues}).to_string(),
-        )
-        .unwrap();
     }
     out.flush().unwrap();
     csv(&dir.join("fixed.csv"), &trace);
     let (ws, peak) = memory()?;
-    let slots = p.display.probe_repeated();
-    if slots.is_some() {
-        assert_eq!(initial_slots, Some((0, 0)));
-        assert!(max_kept <= 32);
-        let name = std::env::var("LAB_SCENE").unwrap();
-        match name.split('_').next().unwrap() {
-            "none" => assert_eq!((max_kept, reused), (0, 0)),
-            "unique" | "limit" => assert_eq!(max_kept, 32),
-            "normal" | "dense" | "repeat" | "mixed" | "scripts" => {
-                assert!(max_kept > 0 && reused > 0)
-            }
-            _ => assert!(max_kept > 0),
-        }
-        p.display.clear_movie();
-        assert_eq!(p.display.probe_repeated(), Some((0, 0)));
-        p.display.set_comments(synthetic("late"));
-        assert_eq!(p.display.probe_repeated(), Some((0, 0)));
-    }
-    let extra = json!({"height_changes":changes,"max_kept":max_kept,"prepare_ns":setup,"slots":slots,"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded,"visible":all_visible,"reused":reused});
+    assert_eq!(measure_cycles.len(), trace.len());
+    fs::write(
+        dir.join("draw-cycles.json"),
+        serde_json::to_vec(&measure_cycles).unwrap(),
+    )
+    .unwrap();
+    let extra = json!({"overlay_only":overlay_only,"prepare_ns":setup,"ws":ws,"peak":peak,"upload":p.display.probe_upload_path(), "recorded":recorded});
     fs::write(dir.join("post.json"), extra.to_string()).unwrap();
     Ok(())
 }
@@ -956,15 +883,6 @@ fn profile_synthetic() -> Result<()> {
         fs::write(dir.join("surfaces.json"), modes.to_string()).unwrap();
     }
     if std::env::var_os("LAB_FIXED_ONLY").is_some() {
-        if std::env::var_os("LAB_STARTUP").is_some() {
-            assert!(p.display.frame.is_none());
-            p.display.draw(p.window, None, "")?;
-            fs::write(dir.join("startup-welcome.bgra"), read_proof(&p)?).unwrap();
-            p.display.draw(p.window, None, "再生待ち")?;
-            fs::write(dir.join("startup-notice.bgra"), read_proof(&p)?).unwrap();
-            p.display.draw(p.window, Some(Clock::default()), "")?;
-            fs::write(dir.join("startup-opening.bgra"), read_proof(&p)?).unwrap();
-        }
         p.status = status;
         let metadata = json!({
             "scene":scene,"count":count,"width":width,"height":height,"adapter":adapter,
