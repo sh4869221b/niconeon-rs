@@ -9,6 +9,7 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use windows::Win32::{
     Foundation::*,
     Graphics::Gdi::ValidateRect,
@@ -134,13 +135,17 @@ struct Movie {
 
 // Let short waits complete more predictably while captions are moving.
 // Pair each successful request with one release, including on errors or exit.
-struct CaptionTimer(bool);
+struct CaptionTimer(bool, Instant);
 
 impl CaptionTimer {
     const PERIOD_MS: u32 = 1;
+    const INTERVAL: Duration = Duration::from_nanos(16_666_667);
 
     fn request() -> Self {
-        Self(unsafe { timeBeginPeriod(Self::PERIOD_MS) } == TIMERR_NOERROR)
+        Self(
+            unsafe { timeBeginPeriod(Self::PERIOD_MS) } == TIMERR_NOERROR,
+            Instant::now() + Self::INTERVAL,
+        )
     }
 }
 
@@ -298,16 +303,58 @@ impl Player {
         Ok(true)
     }
 
-    fn step(&mut self) -> Result<bool> {
+    fn next_message(&mut self) -> Result<Option<MSG>> {
         let mut msg = MSG::default();
-        unsafe {
-            match GetMessageW(&mut msg, None, 0, 0).0 {
-                -1 => return Err(Error::from_thread()),
-                0 => return Ok(false),
-                _ => {}
+        if let Some(timer) = self.caption_timer.as_mut().filter(|timer| timer.0) {
+            loop {
+                let now = Instant::now();
+                if timer.1 <= now {
+                    timer.1 += CaptionTimer::INTERVAL;
+                    if timer.1 <= now {
+                        timer.1 = now + CaptionTimer::INTERVAL;
+                    }
+                    // Also remove a pending message on late frames so a slow
+                    // renderer never starves the controls or a close request.
+                    return Ok(
+                        unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() }
+                            .then_some(msg),
+                    );
+                }
+                let wait = (timer.1 - now).as_nanos().div_ceil(1_000_000) as u32;
+                let signal = unsafe {
+                    MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+                };
+                if signal == WAIT_TIMEOUT {
+                    continue;
+                }
+                if signal != WAIT_OBJECT_0 {
+                    break;
+                }
+                if !unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() } {
+                    // PeekMessage may have delivered a sent window message.
+                    return Ok(None);
+                }
+                // The normal window timer remains active as a fallback.
+                if msg.message != WM_TIMER || msg.hwnd != self.window || msg.wParam.0 != 1 {
+                    return Ok(Some(msg));
+                }
             }
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+        }
+        if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 == -1 {
+            return Err(Error::from_thread());
+        }
+        Ok(Some(msg))
+    }
+
+    fn step(&mut self) -> Result<bool> {
+        if let Some(msg) = self.next_message()? {
+            if msg.message == WM_QUIT {
+                return Ok(false);
+            }
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
         }
         if self.render()? {
             self.display.present()?;
