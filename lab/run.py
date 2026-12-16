@@ -154,7 +154,8 @@ def run(temp):
                             if config.get("edges", False):
                                 saved = temp / frame.name
                                 if tag == tags[0]:
-                                    frame.replace(saved)
+                                    shutil.copyfile(frame, saved)
+                                    frame.unlink()
                                     continue
                                 if digests[frame.name] != sha(saved):
                                     a,b = saved.read_bytes(),frame.read_bytes()
