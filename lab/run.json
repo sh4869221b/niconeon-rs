@@ -3,7 +3,7 @@
     "gate": "54f070ff5dbda96ca9f862c042ead54a6345c0b5",
     "joint": "f631cb1724ae0d79b02c33db971d3b50ece163ea"
   },
-  "repeats": 3,
+  "repeats": 4,
   "scenes": [
     "normal_540",
     "dense_1080",
@@ -29,5 +29,5 @@
   ],
   "verify_live": true,
   "balanced_order": true,
-  "clip": "clock32"
+  "clip": "clock60"
 }
