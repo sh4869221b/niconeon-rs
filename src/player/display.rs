@@ -10,7 +10,7 @@ use windows::Win32::{
         Direct3D11::*,
         DirectWrite::*,
         Dxgi::{Common::*, *},
-        Imaging::IWICBitmap,
+        Imaging::{GUID_WICPixelFormat32bppPBGRA, IWICBitmap},
     },
     UI::{HiDpi::GetDpiForWindow, WindowsAndMessaging::GetClientRect},
 };
@@ -67,6 +67,7 @@ pub struct Display {
     brush: ID2D1SolidColorBrush,
     size: (u32, u32),
     frame: Option<ID2D1Bitmap1>,
+    frame_bytes: Vec<u8>,
     timeline: Timeline<IDWriteTextLayout>,
 }
 
@@ -105,6 +106,7 @@ impl Display {
                 brush,
                 size: (0, 0),
                 frame: None,
+                frame_bytes: Vec::new(),
                 timeline: Timeline::new(Vec::new()),
             })
         }
@@ -147,6 +149,7 @@ impl Display {
 
     pub fn clear_movie(&mut self) {
         self.frame = None;
+        self.frame_bytes = Vec::new();
         self.set_comments(Vec::new());
     }
 
@@ -155,8 +158,42 @@ impl Display {
     }
 
     pub fn update_frame(&mut self, source: &IWICBitmap) -> Result<()> {
+        if let Some(bitmap) = &self.frame
+            && Self::refresh(bitmap, source, &mut self.frame_bytes).is_ok()
+        {
+            return Ok(());
+        }
         self.frame = Some(unsafe { self.context.CreateBitmapFromWicBitmap(source, None)? });
         Ok(())
+    }
+
+    fn refresh(bitmap: &ID2D1Bitmap1, source: &IWICBitmap, bytes: &mut Vec<u8>) -> Result<()> {
+        unsafe {
+            let (mut width, mut height) = (0, 0);
+            source.GetSize(&mut width, &mut height)?;
+            let size = bitmap.GetPixelSize();
+            if size.width != width
+                || size.height != height
+                || width == 0
+                || height == 0
+                || source.GetPixelFormat()? != GUID_WICPixelFormat32bppPBGRA
+                || bitmap.GetPixelFormat().format != DXGI_FORMAT_B8G8R8A8_UNORM
+            {
+                return Err(E_FAIL.into());
+            }
+            let pitch = width.checked_mul(4).ok_or(E_FAIL)?;
+            let len = pitch.checked_mul(height).ok_or(E_FAIL)? as usize;
+            if len != bytes.len() {
+                bytes
+                    .try_reserve_exact(len.saturating_sub(bytes.len()))
+                    .map_err(|_| E_FAIL)?;
+                bytes.resize(len, 0);
+            }
+            // The player uses a multithreaded COM apartment. Use CopyPixels,
+            // not IWICBitmapLock::GetDataPointer, to obtain the PBGRA rows.
+            source.CopyPixels(std::ptr::null(), pitch, bytes)?;
+            bitmap.CopyFromMemory(None, bytes.as_ptr().cast(), pitch)
+        }
     }
 
     fn ink(&self, rgb: u32) -> &ID2D1SolidColorBrush {
