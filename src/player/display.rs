@@ -65,6 +65,9 @@ pub struct Display {
     context: ID2D1DeviceContext,
     writer: IDWriteFactory,
     brush: ID2D1SolidColorBrush,
+    outline: ID2D1SolidColorBrush,
+    foreground: ID2D1SolidColorBrush,
+    caption_style: Option<(f32, IDWriteTextFormat)>,
     size: (u32, u32),
     frame: Option<ID2D1Bitmap1>,
     timeline: Timeline<IDWriteTextLayout>,
@@ -100,6 +103,9 @@ impl Display {
             let brush = context.CreateSolidColorBrush(&color(PAPER), None)?;
             Ok(Self {
                 chain,
+                outline: context.CreateSolidColorBrush(&color(0x000000), None)?,
+                foreground: context.CreateSolidColorBrush(&color(0xffffff), None)?,
+                caption_style: None,
                 context,
                 writer,
                 brush,
@@ -341,13 +347,21 @@ impl Display {
         let width = area.right - area.left;
         let height = area.bottom - area.top;
         let step = Timeline::<IDWriteTextLayout>::row_height(height);
-        let style = self.format(step * 0.68, true)?;
+        let size = step * 0.68;
+        if self
+            .caption_style
+            .as_ref()
+            .is_none_or(|(cached, _)| *cached != size)
+        {
+            self.caption_style = Some((size, self.format(size, true)?));
+        }
+        let (_, style) = self.caption_style.as_ref().ok_or(E_FAIL)?;
         let writer = &self.writer;
         self.timeline.advance(now, width, height, |text| unsafe {
             let layout = writer
                 .CreateTextLayout(
                     &text.encode_utf16().collect::<Vec<_>>(),
-                    &style,
+                    style,
                     65536.0,
                     step,
                 )
@@ -370,14 +384,14 @@ impl Display {
                             y: y + dy,
                         },
                         &line.layout,
-                        self.ink(0x000000),
+                        &self.outline,
                         D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                     );
                 }
                 self.context.DrawTextLayout(
                     Vector2 { x, y },
                     &line.layout,
-                    self.ink(0xffffff),
+                    &self.foreground,
                     D2D1_DRAW_TEXT_OPTIONS_NO_SNAP,
                 );
             }
