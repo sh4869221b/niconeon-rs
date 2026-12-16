@@ -118,6 +118,8 @@ def run(temp):
                                LAB_RATE=str(rate), LAB_SCENE=scene)
                     if "timer_probe_ms" in config:
                         env["LAB_TIMER_MS"] = str(config["timer_probe_ms"][tag])
+                    if config.get("upload", False):
+                        env["LAB_UPLOAD"] = "1"
                     if config.get("large", False):
                         env["LAB_LARGE"] = "1"
                     if config.get("fixed_only", False):

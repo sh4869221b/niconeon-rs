@@ -1,19 +1,18 @@
 {
   "variants": {
     "gate": "d976672d9554426eb4cc2a95ea61023e6ad92ffa",
-    "cache": "f3dc26b8f6d16c1c4aa107dd861a4710521a210b"
+    "scratch": "9d794d4f1267dc849491f6b968e0ff06fd61ef37",
+    "dynamic": "40b903a7cda53577d4987a235791265dddb10779"
   },
   "repeats": 4,
   "scenes": [
-    "normal",
-    "dense",
-    "burst",
-    "unique",
-    "repeat",
-    "mixed"
+    "none",
+    "dense"
   ],
   "rates": [
     2
   ],
-  "proof": true
+  "proof": true,
+  "fixed_only": true,
+  "upload": true
 }

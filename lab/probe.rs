@@ -288,6 +288,23 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
             &pixels,
         )?
     };
+    let alternate = if std::env::var_os("LAB_UPLOAD").is_some() {
+        let pixels = [162u8, 122, 89, 255].repeat(1920 * 1080);
+        let image = unsafe {
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            wic.CreateBitmapFromMemory(
+                1920,
+                1080,
+                &GUID_WICPixelFormat32bppPBGRA,
+                1920 * 4,
+                &pixels,
+            )?
+        };
+        Some(image)
+    } else {
+        None
+    };
     p.display.update_frame(&bitmap)?;
     p.display.set_comments(rows);
     let mut out = BufWriter::new(fs::File::create(dir.join("geometry.txt")).unwrap());
@@ -317,6 +334,11 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
         };
         TIMES.set(Times::default());
         let started = Instant::now();
+        if let Some(image) = &alternate {
+            p.display
+                .update_frame(if i % 2 == 0 { &bitmap } else { image })?;
+            record(|t| t.upload = started.elapsed().as_nanos() as u64);
+        }
         p.display.draw(p.window, Some(clock), &p.status)?;
         let mut t = TIMES.get();
         t.render = started.elapsed().as_nanos() as u64;
@@ -371,6 +393,9 @@ fn proof(p: &mut Player, dir: &Path, rows: Vec<Comment>, rate: u64) -> Result<()
     }
     out.flush().unwrap();
     csv(&dir.join("fixed.csv"), &trace);
+    let (ws, peak) = memory()?;
+    let extra = json!({"ws":ws,"peak":peak,"upload":p.display.probe_upload_path()});
+    fs::write(dir.join("post.json"), extra.to_string()).unwrap();
     Ok(())
 }
 

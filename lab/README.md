@@ -10,6 +10,7 @@ The controller checks out each listed revision in a temporary worktree, instrume
 - Separate fixed-time draws record lane, start, exact width and positions at the current viewport width at the current time and one millisecond later, plus the source row index for every visible line in order. They also hash the full composed BGRA back buffer at selected timestamps, including pause, resize and rewind. The synthetic background and media timestamps are identical between programs. Fixed draws are not paced playback.
 - In fixed_only mode the player draws a deterministic clock directly without playing the video, to isolate the overlay. This is not a measurement of decoded video playback. The optional large mode requests a 1920×1130 client for full-size video. The timer_probe_ms diagnostic only overrides the test window timer; tags with the same revision reuse the very same executable.
 - Additional stress cases cover unique synthetic posts, repeated short posts, simultaneous bursts and mixed scripts.
+- With the upload diagnostic, the fixed trace alternates two 1080p PBGRA bitmaps. The fixed render timer then includes an update from WIC, separately measured in the upload column. This controlled test does not decode a video or call Present.
 - The synthetic clip was generated with FFmpeg 7.1.6.
 
 ```sh

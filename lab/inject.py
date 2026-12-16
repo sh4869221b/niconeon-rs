@@ -48,6 +48,16 @@ def inject(root):
           ("DWRITE_TEXT_ALIGNMENT_TRAILING,\n        )\n", "DWRITE_TEXT_ALIGNMENT_TRAILING,\n        );\n"),
           ("        }\n\n    fn captions(", "        result\n    }\n\n    fn captions("),
           *timer("end", "unsafe {\n            self.context.EndDraw", "drawing?;"))
+    display = root / "src/player/display.rs"
+    display_text = display.read_text(encoding="utf-8")
+    if "upload: Option<FrameUpload>" in display_text:
+        how = 'if self.upload.is_some() { "dynamic" } else { "fallback" }'
+    elif "frame_bytes: Vec<u8>" in display_text:
+        how = 'if !self.frame_bytes.is_empty() { "scratch" } else { "fallback" }'
+    else:
+        how = '"default"'
+    with display.open("a", encoding="utf-8") as dest:
+        dest.write("\nimpl Display { pub(super) fn probe_upload_path(&self) -> &'static str { " + how + " } }\n")
     patch("src/timeline.rs",
           ("    pub lane: usize,", "    pub lane: usize,\n    pub index: u32,"),
           ("    viewport: (f32, f32),", "    pub(crate) viewport: (f32, f32),"),
