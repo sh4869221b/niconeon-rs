@@ -7,10 +7,14 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 use windows::Win32::{
-    Foundation::{E_FAIL, E_INVALIDARG, HANDLE, RECT, S_FALSE},
-    Graphics::{Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM, Imaging::*},
+    Foundation::{E_FAIL, E_INVALIDARG, HANDLE, INVALID_HANDLE_VALUE, RECT, S_FALSE},
+    Graphics::{
+        Direct2D::{Common::D2D1_ALPHA_MODE_PREMULTIPLIED, ID2D1Bitmap1},
+        Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+        Imaging::*,
+    },
     Media::MediaFoundation::*,
-    System::{Com::*, Threading::SetEvent},
+    System::{Com::*, Memory::*, Threading::SetEvent},
 };
 use windows::core::{BSTR, HRESULT, Interface, PCWSTR, Result, implement};
 
@@ -74,10 +78,112 @@ pub struct Clock {
     pub ended: bool,
 }
 
+// Own the WIC bitmap and the matching view together. WIC releases its
+// reference to the section before the view and handle are dropped.
+pub(super) struct VideoFrame {
+    pub(super) bitmap: IWICBitmap,
+    pixels: Option<Pixels>,
+}
+
+struct Pixels {
+    _section: windows::core::Owned<HANDLE>,
+    view: MEMORY_MAPPED_VIEW_ADDRESS,
+    pitch: u32,
+    height: u32,
+}
+
+impl Drop for Pixels {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = UnmapViewOfFile(self.view);
+        }
+    }
+}
+
+impl VideoFrame {
+    fn mapped(width: u32, height: u32) -> Result<Self> {
+        let pitch = width.checked_mul(4).ok_or(E_FAIL)?;
+        let bytes = pitch.checked_mul(height).ok_or(E_FAIL)?;
+        // Bound the extra address range to one 1080p image.
+        if bytes == 0 || bytes > 1920 * 1080 * 4 {
+            return Err(E_FAIL.into());
+        }
+        unsafe {
+            // An unnamed, private, page-file-backed section. No on-disk file.
+            let section = windows::core::Owned::new(CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                None,
+                PAGE_READWRITE,
+                0,
+                bytes,
+                PCWSTR::null(),
+            )?);
+            let bitmap = WICCreateBitmapFromSectionEx(
+                width,
+                height,
+                &GUID_WICPixelFormat32bppPBGRA,
+                *section,
+                pitch,
+                0,
+                WICSectionAccessLevelReadWrite,
+            )?;
+            let view = MapViewOfFile(*section, FILE_MAP_READ, 0, 0, bytes as usize);
+            if view.Value.is_null() {
+                return Err(E_FAIL.into());
+            }
+            Ok(Self {
+                bitmap,
+                pixels: Some(Pixels {
+                    _section: section,
+                    view,
+                    pitch,
+                    height,
+                }),
+            })
+        }
+    }
+
+    fn plain(width: u32, height: u32) -> Result<Self> {
+        unsafe {
+            let wic: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+            let bitmap = wic.CreateBitmap(
+                width,
+                height,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapCacheOnDemand,
+            )?;
+            Ok(Self {
+                bitmap,
+                pixels: None,
+            })
+        }
+    }
+
+    pub(super) fn refresh(&self, target: &ID2D1Bitmap1) -> bool {
+        let Some(p) = &self.pixels else {
+            return false;
+        };
+        // TransferVideoFrame has returned and both operations are confined to
+        // the UI thread. Copy exactly the initialized rows, with no conversion.
+        unsafe {
+            let size = target.GetPixelSize();
+            let format = target.GetPixelFormat();
+            size.width == p.pitch / 4
+                && size.height == p.height
+                && format.format == DXGI_FORMAT_B8G8R8A8_UNORM
+                && format.alphaMode == D2D1_ALPHA_MODE_PREMULTIPLIED
+                && target
+                    .CopyFromMemory(None, p.view.Value.cast_const(), p.pitch)
+                    .is_ok()
+        }
+    }
+}
+
 pub struct Video {
     engine: IMFMediaEngine,
     error: Arc<AtomicI32>,
-    surface: Option<IWICBitmap>,
+    surface: Option<VideoFrame>,
     pub pts: Option<i64>,
 }
 
@@ -175,7 +281,7 @@ impl Video {
 
     /// Return only fresh frames. S_FALSE is a successful COM call but means
     /// "keep the previous frame", which the projected Result<i64> cannot express.
-    pub fn next_frame(&mut self) -> Result<Option<&IWICBitmap>> {
+    pub fn next_frame(&mut self) -> Result<Option<&VideoFrame>> {
         HRESULT(self.error.load(Ordering::Acquire)).ok()?;
         unsafe {
             if self.engine.GetReadyState() < MF_MEDIA_ENGINE_READY_HAVE_CURRENT_DATA.0 as u16 {
@@ -197,18 +303,14 @@ impl Video {
                 if width == 0 || height == 0 || width > 8192 || height > 8192 {
                     return Err(MF_E_UNSUPPORTED_FORMAT.into());
                 }
-                let wic: IWICImagingFactory =
-                    CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
-                self.surface = Some(wic.CreateBitmap(
-                    width,
-                    height,
-                    &GUID_WICPixelFormat32bppPBGRA,
-                    WICBitmapCacheOnDemand,
-                )?);
+                self.surface = Some(
+                    VideoFrame::mapped(width, height)
+                        .or_else(|_| VideoFrame::plain(width, height))?,
+                );
             }
-            let bitmap = self.surface.as_ref().ok_or(E_FAIL)?;
+            let frame = self.surface.as_mut().ok_or(E_FAIL)?;
             let (mut width, mut height) = (0, 0);
-            bitmap.GetSize(&mut width, &mut height)?;
+            frame.bitmap.GetSize(&mut width, &mut height)?;
             let dst = RECT {
                 left: 0,
                 top: 0,
@@ -219,10 +321,20 @@ impl Video {
                 rgbAlpha: 255,
                 ..Default::default()
             };
-            self.engine
-                .TransferVideoFrame(bitmap, None, &dst, Some(&border))?;
+            let transfer = |target: &IWICBitmap| {
+                self.engine
+                    .TransferVideoFrame(target, None, &dst, Some(&border))
+            };
+            if let Err(error) = transfer(&frame.bitmap) {
+                if frame.pixels.is_none() {
+                    return Err(error);
+                }
+                // If the decoder rejects the section, keep using ordinary WIC.
+                *frame = VideoFrame::plain(width, height)?;
+                transfer(&frame.bitmap)?;
+            }
             self.pts = Some(pts);
-            Ok(Some(bitmap))
+            Ok(Some(frame))
         }
     }
 }
@@ -233,4 +345,25 @@ impl Drop for Video {
             let _ = self.engine.Shutdown();
         }
     }
+}
+
+#[test]
+fn video_section_matches_packed_rows_and_stays_bounded() -> Result<()> {
+    let _runtime = super::Runtime::start()?;
+    assert!(VideoFrame::mapped(0, 1).is_err());
+    assert!(VideoFrame::mapped(u32::MAX, 2).is_err());
+    assert!(VideoFrame::mapped(1920, 1081).is_err());
+    let image = VideoFrame::mapped(5, 3)?;
+    let pixels = image.pixels.as_ref().unwrap();
+    assert_eq!((pixels.pitch, pixels.height), (20, 3));
+    // A new page-file section reads as zero even for an odd row width.
+    let mut bytes = [0xff; 60];
+    unsafe {
+        image
+            .bitmap
+            .CopyPixels(std::ptr::null(), pixels.pitch, &mut bytes)?;
+    }
+    assert_eq!(bytes, [0; 60]);
+    assert!(VideoFrame::plain(5, 3)?.pixels.is_none());
+    Ok(())
 }
